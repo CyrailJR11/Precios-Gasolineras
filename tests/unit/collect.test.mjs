@@ -1,7 +1,7 @@
 // Pruebas unitarias de la lógica del recolector (histórico y medias)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { updateHistory, updateAverages, fetchWithRetry, isMinisterioCaido, AVG_KEEP_DAYS } from '../../scripts/collect.mjs';
+import { updateHistory, updateAverages, fetchWithRetry, isMinisterioCaido, AVG_KEEP_DAYS, ultimosCambios } from '../../scripts/collect.mjs';
 
 const T0 = 1_800_000_000;
 const silent = { warn() {}, log() {} };
@@ -109,4 +109,14 @@ test('isMinisterioCaido: errores 4xx, JSON inválido o respuesta vacía siguen s
   assert.equal(isMinisterioCaido(new Error('Respuesta sin estaciones')), false);
   assert.equal(isMinisterioCaido(new TypeError('x is not a function')), false);
   assert.equal(isMinisterioCaido(undefined), false);
+});
+
+test('último cambio: precio anterior y cuándo cambió, saltando días sin dato', () => {
+  const h = { g95: [[100, 1.30], [200, null], [300, 1.28], [400, 1.25], [500, 1.25]], gA: [[100, 1.5], [200, 1.6]], glp: [[100, 0.9]] };
+  assert.deepEqual(ultimosCambios(h, { g95: 1.25, gA: 1.6, glp: 0.9 }), { g95: [1.28, 400], gA: [1.5, 200] });
+  // Tras un hueco, si vuelve al mismo precio, no cuenta como cambio
+  assert.deepEqual(ultimosCambios({ g95: [[100, 1.2], [200, null], [300, 1.2]] }, { g95: 1.2 }), {});
+  // Sube: el anterior era más barato
+  assert.deepEqual(ultimosCambios({ g95: [[100, 1.2], [200, null], [300, 1.3]] }, { g95: 1.3 }), { g95: [1.2, 300] });
+  assert.deepEqual(ultimosCambios({}, { g95: 1.3 }), {});
 });

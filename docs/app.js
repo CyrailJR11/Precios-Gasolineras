@@ -182,12 +182,53 @@ function renderCredit(d) {
   if (!el) return;
   const on = !!(d && !d.live && d.respaldo);
   el.hidden = !on;
-  if (!on) { el.textContent = ''; return; }
+  if (!on) { el.open = false; return; }
   const web = /^https:\/\/preciosgasolina\.es\//.test(src.snap.web || '') ? src.snap.web : 'https://preciosgasolina.es/datos/';
   const when = fmtWhen(d.at); // «hoy a las…», «ayer a las…» o «el 2 dic a las…»
-  el.innerHTML = `Fuente: <a href="${esc(web)}" target="_blank" rel="noopener">Gasolina hoy (preciosgasolina.es)</a>, `
+  // Plegada en una línea para no ocupar pantalla; al tocarla se ve la atribución completa
+  el.querySelector('.credit-more').innerHTML = `Precios de <a href="${esc(web)}" target="_blank" rel="noopener">Gasolina hoy (preciosgasolina.es)</a>, `
     + 'con datos del Ministerio para la Transición Ecológica y el Reto Demográfico (Geoportal de Gasolineras). '
-    + `Datos ${esc(when.startsWith('el ') ? 'd' + when : 'de ' + when)}.`;
+    + `Datos ${esc(when.startsWith('el ') ? 'd' + when : 'de ' + when)}. Licencia CC BY 4.0.`;
+}
+
+// Las gasolineras en directo no traen el último cambio de precio: se toma de la copia guardada y,
+// si el precio en directo ya es otro, el cambio es respecto a la copia.
+function conCambios(s) {
+  if (!src.snap) return s;
+  if (src.byIdDe !== src.snap) { src.byIdDe = src.snap; src.byId = new Map(src.snap.estaciones.map((x) => [String(x.id), x])); }
+  const g = src.byId.get(String(s.id));
+  if (!g) return s;
+  const c = {};
+  const nowTs = Math.floor(Date.now() / 1000);
+  for (const [k, v] of Object.entries(s.p)) {
+    if (v == null || g.p[k] == null) continue;
+    if (v !== g.p[k]) c[k] = [g.p[k], nowTs];
+    else if (g.c && g.c[k]) c[k] = g.c[k];
+  }
+  return { ...s, c };
+}
+
+// Flecha de la tarjeta: ¿el precio que se muestra ha subido o bajado en su último cambio?
+function trendHtml(s, k) {
+  const c = s.c && s.c[k];
+  const v = s.p[k];
+  if (!c || v == null || c[0] == null || c[0] === v) return '';
+  const up = v > c[0];
+  const cts = Math.abs(v - c[0]) * 100;
+  const cuando = fmtDate(new Date(c[1] * 1000), { day: 'numeric', month: 'short' }).replace('.', '');
+  const label = `${up ? 'Ha subido' : 'Ha bajado'} ${cts.toFixed(1).replace('.', ',')} cts. desde el ${cuando} (antes ${fmtPrice(c[0])} €)`;
+  return `<span class="trend ${up ? 'up' : 'down'}" role="img" aria-label="${esc(label)}" title="${esc(label)}">`
+    + '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3v10M3.5 8.5 8 13l4.5-4.5"/></svg></span>';
+}
+
+// En la ficha, el último cambio de cada combustible en texto: «▼ 2,0 cts. el 18 nov»
+function cambioHtml(s, k) {
+  const c = s.c && s.c[k];
+  const v = s.p[k];
+  if (!c || v == null || c[0] == null || c[0] === v) return '';
+  const up = v > c[0];
+  const cuando = fmtDate(new Date(c[1] * 1000), { day: 'numeric', month: 'short' }).replace('.', '');
+  return `<div class="chg ${up ? 'up' : 'down'}">${up ? '▲' : '▼'} ${(Math.abs(v - c[0]) * 100).toFixed(1).replace('.', ',')} cts. el ${esc(cuando)}</div>`;
 }
 
 // Junta la copia guardada con lo que haya en directo (el directo manda en su provincia) y repinta
@@ -198,7 +239,7 @@ function update() {
     fuels: src.snap?.fuels || FUEL_LABELS,
     estaciones: [
       ...(src.snap ? src.snap.estaciones.filter((s) => !liveProvs.has(s.pr)) : []),
-      ...Object.values(src.live).flatMap((x) => x.estaciones),
+      ...Object.values(src.live).flatMap((x) => x.estaciones).map(conCambios),
     ],
   };
 
@@ -373,7 +414,7 @@ function render() {
     li.innerHTML = `
       <button class="card" type="button" data-id="${esc(s.id)}">
         <span class="name">${esc(s.n)} ${badges}</span>
-        <span class="price"><span class="v">${fmtPrice(v)}</span> <span class="u">€/L</span>${deltaTxt}</span>
+        <span class="price">${trendHtml(s, fuel)}<span class="v">${fmtPrice(v)}</span> <span class="u">€/L</span>${deltaTxt}</span>
         <span class="addr">${esc(s.d)}</span>
         <span class="meta">${esc(s.l || s.m)}${s.dist != null && isFinite(s.dist) ? ' · ' + fmtKm(s.dist) : ''}${s.h ? ' · ' + esc(s.h) : ''}</span>
       </button>`;
@@ -438,7 +479,7 @@ async function openDetail(id) {
   $('#dMaps').href = `https://www.google.com/maps/dir/?api=1&destination=${dest}`;
   const fuels = FUEL_ORDER.filter((k) => s.p[k] != null);
   $('#dPrices').innerHTML = fuels.map((k) =>
-    `<div class="stat" data-k="${esc(k)}"><div class="k">${esc(state.data.fuels[k])}</div><div class="v">${fmtPrice(s.p[k])} €</div></div>`).join('');
+    `<div class="stat" data-k="${esc(k)}"><div class="k">${esc(state.data.fuels[k])}</div><div class="v">${fmtPrice(s.p[k])} €</div>${cambioHtml(s, k)}</div>`).join('');
   detail.fuel = fuels.includes(state.fuel) ? state.fuel : fuels[0];
   renderChips($('#dFuelChips'), fuels.map((k) => [k, state.data.fuels[k]]), detail.fuel, (k) => { detail.fuel = k; drawChart(); });
   $('#chart').innerHTML = '<div class="empty-chart">Cargando histórico…</div>';

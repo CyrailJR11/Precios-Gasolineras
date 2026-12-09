@@ -107,8 +107,15 @@ test.describe('carga de datos y barra de origen', () => {
     await expect(src.locator('.src-sub')).toHaveText('Desde preciosgasolina.es · el Ministerio no responde, toca para reintentar');
     const credit = page.locator('#credit');
     await expect(credit).toBeVisible();
-    await expect(credit).toContainText('Fuente: Gasolina hoy (preciosgasolina.es), con datos del Ministerio para la Transición Ecológica y el Reto Demográfico (Geoportal de Gasolineras).');
-    await expect(credit).toContainText(/Datos de (hoy|ayer) a las \d{2}:\d{2}\./);
+    // Plegada en una sola línea para no ocupar pantalla en el móvil
+    const resumen = credit.locator('summary');
+    await expect(resumen).toHaveText('Fuente: Gasolina hoy (preciosgasolina.es)');
+    expect((await credit.boundingBox()).height).toBeLessThanOrEqual(44);
+    await expect(credit.locator('.credit-more')).toBeHidden();
+    await resumen.click();
+    await expect(credit.locator('.credit-more')).toBeVisible();
+    await expect(credit).toContainText('Precios de Gasolina hoy (preciosgasolina.es), con datos del Ministerio para la Transición Ecológica y el Reto Demográfico (Geoportal de Gasolineras).');
+    await expect(credit).toContainText(/Datos de (hoy|ayer) a las \d{2}:\d{2}\. Licencia CC BY 4\.0\./);
     const link = credit.getByRole('link', { name: 'Gasolina hoy (preciosgasolina.es)' });
     await expect(link).toHaveAttribute('href', 'https://preciosgasolina.es/datos/');
     await expect(link).toHaveAttribute('rel', 'noopener');
@@ -419,6 +426,28 @@ test('un día sin dato del combustible no parte la línea del gráfico', async (
   expect((d.match(/M/g) || []).length, `una sola línea continua: ${d}`).toBe(1);
   // La tabla sigue diciendo la verdad: ese día no hubo dato
   await expect(page.locator('#dTable')).toContainText('No disponible');
+});
+
+test('flecha en cada tarjeta: si el precio ha subido o bajado en su último cambio', async ({ page }) => {
+  const snap = snapshot();
+  const ts = Math.floor(Date.now() / 1000) - 3 * 86400;
+  snap.estaciones = snap.estaciones.map((s, i) => {
+    const p = s.p.g95;
+    if (p == null) return s;
+    if (i === 0) return { ...s, c: { g95: [Math.round((p - 0.02) * 1000) / 1000, ts] } }; // ha subido
+    if (i === 1) return { ...s, c: { g95: [Math.round((p + 0.015) * 1000) / 1000, ts] } }; // ha bajado
+    return s;
+  });
+  await mockData(page, { snap, live: (route) => route.abort('failed') });
+  await page.goto('/');
+  await waitLiveSettled(page);
+  await expect(page.locator('.card .trend.up')).toHaveCount(1);
+  await expect(page.locator('.card .trend.down')).toHaveCount(1);
+  await expect(page.locator('.card .trend.up')).toHaveAttribute('aria-label', /^Ha subido 2,0 cts\. desde el \d{1,2} \w+ \(antes \d,\d{3} €\)$/);
+  await expect(page.locator('.card .trend.down')).toHaveAttribute('aria-label', /^Ha bajado 1,5 cts\./);
+  // En la ficha se ve en texto
+  await page.locator('.card:has(.trend.up)').click();
+  await expect(page.locator('#dPrices .chg.up')).toHaveText(/^▲ 2,0 cts\. el \d{1,2} \w+$/);
 });
 
 test.describe('toda Cataluña', () => {
