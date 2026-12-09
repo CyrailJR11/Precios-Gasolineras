@@ -401,6 +401,26 @@ test('gasolinera sin histórico guardado: avisa en vez de romper el gráfico', a
   await expect(page.locator('#chart')).toContainText(/histórico se acumula|Aún no hay histórico/);
 });
 
+test('un día sin dato del combustible no parte la línea del gráfico', async ({ page }) => {
+  await mockData(page);
+  const now = Math.floor(Date.now() / 1000);
+  // Como la gasolinera 14152 el 17/11: un día el Ministerio no trae el precio (null) y al siguiente sí
+  await page.route('**/data/h/*.json*', (route) => {
+    const h = {};
+    for (const k of ['g95', 'g98', 'gA', 'gAp', 'glp']) {
+      h[k] = [[now - 20 * 86400, 1.299], [now - 12 * 86400, null], [now - 11 * 86400, 1.279], [now - 5 * 86400, 1.269]];
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(h) });
+  });
+  await page.goto('/');
+  await waitLiveSettled(page);
+  await page.locator('.card', { hasText: 'Galp' }).click();
+  const d = await page.locator('#chart svg path.line:not(.ref)').getAttribute('d');
+  expect((d.match(/M/g) || []).length, `una sola línea continua: ${d}`).toBe(1);
+  // La tabla sigue diciendo la verdad: ese día no hubo dato
+  await expect(page.locator('#dTable')).toContainText('No disponible');
+});
+
 test.describe('toda Cataluña', () => {
   test('por defecto muestra las 4 provincias y pide al Ministerio toda la comunidad', async ({ page }) => {
     const urls = [];

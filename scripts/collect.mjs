@@ -9,7 +9,7 @@
 //   docs/data/h/<IDEESS>.json  -> histórico por gasolinera (solo puntos de cambio)
 //   docs/data/avg.json         -> media de cada provincia por combustible: { "17": { "g95": [...] }, ... }
 
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -52,6 +52,27 @@ export function isMinisterioCaido(err) {
   if (typeof err.status === 'number') return err.status >= 500 && err.status <= 599;
   if (err.name === 'TimeoutError' || err.name === 'AbortError') return true;
   return err instanceof TypeError && /fetch failed/i.test(err.message);
+}
+
+/**
+ * Lee el histórico de una gasolinera. Si el fichero existe pero no se puede leer, lanza un error
+ * en vez de devolver {}: así nunca se sobrescribe un histórico con uno vacío.
+ */
+export async function leerHistorial(path, fallback = {}) {
+  if (!existsSync(path)) return fallback;
+  const text = await readFile(path, 'utf8');
+  try {
+    return JSON.parse(text);
+  } catch (e) {
+    throw new Error(`Histórico ilegible en ${path}; no se toca para no perderlo (${e.message})`);
+  }
+}
+
+/** Escribe en un fichero temporal y lo renombra: si el proceso se corta, el fichero anterior sigue entero. */
+export async function escribirSeguro(path, data) {
+  const tmp = `${path}.tmp-${process.pid}`;
+  await writeFile(tmp, data);
+  await rename(tmp, path);
 }
 
 async function readJson(path, fallback) {
@@ -192,9 +213,15 @@ export async function run({
   for (const s of stations) {
     if (!/^\d+$/.test(String(s.id))) continue; // el id se usa como nombre de fichero
     const path = join(histDir, `${s.id}.json`);
-    const h = await readJson(path, {});
+    let h;
+    try {
+      h = await leerHistorial(path);
+    } catch (e) {
+      log.warn(`::warning::${e.message}`); // se salta esta gasolinera y su fichero queda intacto
+      continue;
+    }
     if (updateHistory(h, s.p, ts, origen === 'ministerio')) {
-      await writeFile(path, JSON.stringify(h));
+      await escribirSeguro(path, JSON.stringify(h));
       changed++;
     }
   }
