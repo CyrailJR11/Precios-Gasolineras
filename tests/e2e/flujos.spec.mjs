@@ -16,7 +16,7 @@ test.describe('carga de datos y barra de origen', () => {
 
     const src = page.locator('#source');
     await expect(src).toHaveAttribute('data-kind', 'live');
-    await expect(src.locator('.src-main')).toHaveText(/^Actualizado hoy a las \d{2}:\d{2} \(ahora mismo\)$/);
+    await expect(src.locator('.src-main')).toHaveText(/^Actualizado hoy a las \d{2}:\d{2}$/);
     await expect(src.locator('.src-sub')).toHaveText('En directo del Ministerio');
     await expect(page.locator('#credit')).toBeHidden();
 
@@ -78,19 +78,19 @@ test.describe('carga de datos y barra de origen', () => {
     await expect(page.locator('.card')).toHaveCount(0);
   });
 
-  test('una copia de ayer dice «ayer a las…» y "hace X h"', async ({ page }) => {
+  test('una copia de ayer dice «ayer a las…»', async ({ page }) => {
     // Justo 24 h antes siempre es ayer, sea la hora que sea
     await mockData(page, { live: 'fail', snap: snapshot({ hoursAgo: 24 }) });
     await page.goto('/');
     await waitLiveSettled(page);
-    await expect(page.locator('#source .src-main')).toHaveText(/^Actualizado ayer a las \d{2}:\d{2} \(hace 24 h\)$/);
+    await expect(page.locator('#source .src-main')).toHaveText(/^Actualizado ayer a las \d{2}:\d{2}$/);
   });
 
   test('una copia de hace días dice «el 2 dic a las 13:09», sin mezclar formatos', async ({ page }) => {
     await mockData(page, { live: 'fail', snap: snapshot({ hoursAgo: 24 * 6 + 3 }) });
     await page.goto('/');
     await waitLiveSettled(page);
-    await expect(page.locator('#source .src-main')).toHaveText(/^Actualizado el \d{1,2} [a-z]{3,4} a las \d{2}:\d{2} \(hace 6 días\)$/);
+    await expect(page.locator('#source .src-main')).toHaveText(/^Actualizado el \d{1,2} [a-z]{3,4} a las \d{2}:\d{2}$/);
   });
 
   test('con el Ministerio caído enseña los precios de preciosgasolina.es, lo dice y los cita', async ({ page }) => {
@@ -103,7 +103,7 @@ test.describe('carga de datos y barra de origen', () => {
     const src = page.locator('#source');
     await expect(src).toHaveAttribute('data-kind', 'error');
     // La hora es la de los precios publicados, no la de la última comprobación
-    await expect(src.locator('.src-main')).toHaveText(/^Actualizado (hoy|ayer) a las \d{2}:\d{2} \(hace 7 h\)$/);
+    await expect(src.locator('.src-main')).toHaveText(/^Actualizado (hoy|ayer) a las \d{2}:\d{2}$/);
     await expect(src.locator('.src-sub')).toHaveText('Desde preciosgasolina.es · el Ministerio no responde, toca para reintentar');
     const credit = page.locator('#credit');
     await expect(credit).toBeVisible();

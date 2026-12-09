@@ -144,15 +144,6 @@ function fmtWhen(date) {
   return `el ${fmtDate(date, { day: 'numeric', month: 'short' }).replace('.', '')} a las ${hhmm}`;
 }
 
-function fmtAgo(date) {
-  const min = Math.round((Date.now() - date) / 60000);
-  if (min < 1) return 'ahora mismo';
-  if (min < 60) return `hace ${min} min`;
-  const h = Math.floor(min / 60);
-  if (h < 48) return `hace ${h} h${min % 60 && h < 6 ? ' ' + (min % 60) + ' min' : ''}`;
-  return `hace ${Math.floor(h / 24)} días`;
-}
-
 // Barra bajo el título: cuándo se actualizó por última vez y de dónde salen los precios
 function renderSource() {
   const el = $('#source');
@@ -166,7 +157,8 @@ function renderSource() {
   } else {
     const at = d.at;
     kind = d.live ? 'live' : meta.liveError ? 'error' : 'saved';
-    main = `Actualizado ${fmtWhen(at)} (${fmtAgo(at)})`;
+    // Una sola línea en el móvil: la fecha ya dice lo viejos que son los precios
+    main = `Actualizado ${fmtWhen(at)}`;
     // Primero de dónde salen los precios y luego qué pasa con el Ministerio
     const origin = d.live ? 'En directo del Ministerio' : d.respaldo ? 'Desde preciosgasolina.es' : 'Copia del Ministerio';
     let extra;
@@ -234,7 +226,7 @@ async function load() {
     $('#status').textContent = 'No se han podido cargar los datos. Revisa la conexión y vuelve a intentarlo.';
   }
   renderSource();
-  // Refresca el "hace X min" cada minuto
+  // Cada minuto, para que «hoy» pase a «ayer» al cambiar de día
   setInterval(renderSource, 60000);
 }
 
