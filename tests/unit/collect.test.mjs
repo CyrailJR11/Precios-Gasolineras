@@ -1,7 +1,7 @@
 // Pruebas unitarias de la lógica del recolector (histórico y medias)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { updateHistory, updateAverages, fetchWithRetry, AVG_KEEP_DAYS } from '../../scripts/collect.mjs';
+import { updateHistory, updateAverages, fetchWithRetry, isMinisterioCaido, AVG_KEEP_DAYS } from '../../scripts/collect.mjs';
 
 const T0 = 1_800_000_000;
 const silent = { warn() {}, log() {} };
@@ -91,4 +91,22 @@ test('fetchWithRetry: se rinde tras los intentos indicados', async () => {
   const fetchImpl = async () => { calls++; return resp(503, {}); };
   await assert.rejects(fetchWithRetry('x', { fetchImpl, tries: 3, delayMs: 1, log: silent }), /HTTP 503/);
   assert.equal(calls, 3);
+});
+
+test('isMinisterioCaido: errores 5xx, tiempo agotado y fallo de red cuentan como caída', async () => {
+  const fetchImpl = async () => ({ ok: false, status: 503 });
+  const err = await fetchWithRetry('x', { fetchImpl, tries: 1, delayMs: 1, log: silent }).catch((e) => e);
+  assert.equal(err.status, 503);
+  assert.equal(isMinisterioCaido(err), true);
+  assert.equal(isMinisterioCaido(Object.assign(new Error('HTTP 500'), { status: 500 })), true);
+  assert.equal(isMinisterioCaido(Object.assign(new Error('t'), { name: 'TimeoutError' })), true);
+  assert.equal(isMinisterioCaido(new TypeError('fetch failed')), true);
+});
+
+test('isMinisterioCaido: errores 4xx, JSON inválido o respuesta vacía siguen siendo un fallo', () => {
+  assert.equal(isMinisterioCaido(Object.assign(new Error('HTTP 404'), { status: 404 })), false);
+  assert.equal(isMinisterioCaido(new SyntaxError('Unexpected token')), false);
+  assert.equal(isMinisterioCaido(new Error('Respuesta sin estaciones')), false);
+  assert.equal(isMinisterioCaido(new TypeError('x is not a function')), false);
+  assert.equal(isMinisterioCaido(undefined), false);
 });

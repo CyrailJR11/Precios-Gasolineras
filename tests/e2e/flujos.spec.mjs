@@ -2,6 +2,12 @@
 import { test, expect } from '@playwright/test';
 import { mockData, waitLiveSettled, cardPrices, cardNames, GIRONA, RAW, RAW_CAT, snapshot, abrirZona } from './helpers.mjs';
 
+/** Hora actual en Madrid, con decimales (p. ej. 9,5 = 9:30). */
+const horaMadrid = () => {
+  const [h, m] = new Date().toLocaleString('en-GB', { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).split(':').map(Number);
+  return h + m / 60;
+};
+
 test.describe('carga de datos y barra de origen', () => {
   test('muestra los precios en directo del Ministerio, ordenados por precio', async ({ page }) => {
     await mockData(page);
@@ -10,9 +16,9 @@ test.describe('carga de datos y barra de origen', () => {
 
     const src = page.locator('#source');
     await expect(src).toHaveAttribute('data-kind', 'live');
-    await expect(src).toContainText('Actualizado a las');
-    await expect(src).toContainText('En directo del Ministerio');
-    await expect(src).toContainText(/copia \d{2}:\d{2}/);
+    await expect(src.locator('.src-main')).toHaveText(/^Actualizado hoy a las \d{2}:\d{2}$/);
+    await expect(src.locator('.src-sub')).toHaveText('En directo del Ministerio');
+    await expect(page.locator('#credit')).toBeHidden();
 
     // Gasolina 95 por defecto; la de venta restringida (1004) sale siempre, con su etiqueta
     await expect.poll(() => cardPrices(page)).toEqual(['1,199', '1,269', '1,279', '1,549', '1,589', '1,629']);
@@ -28,8 +34,7 @@ test.describe('carga de datos y barra de origen', () => {
     const src = page.locator('#source');
     // Copia (1 céntimo más cara) mientras se consulta
     await expect(page.locator('.card .price .v').first()).toHaveText('1,209');
-    await expect(src).toContainText('Consultando al Ministerio');
-    await expect(src).toContainText('Copia de GitHub');
+    await expect(src.locator('.src-sub')).toHaveText('Copia del Ministerio · consultando al Ministerio…');
     // Llega el directo
     await expect(src).toHaveAttribute('data-kind', 'live', { timeout: 10_000 });
     await expect(page.locator('.card .price .v').first()).toHaveText('1,199');
@@ -47,8 +52,7 @@ test.describe('carga de datos y barra de origen', () => {
 
     const src = page.locator('#source');
     await expect(src).toHaveAttribute('data-kind', 'error');
-    await expect(src).toContainText('Copia de GitHub');
-    await expect(src).toContainText('El Ministerio no responde');
+    await expect(src.locator('.src-sub')).toHaveText('Copia del Ministerio · ahora no responde, toca para reintentar');
     await expect(page.locator('.card')).toHaveCount(6);
     await expect(page.locator('.card .price .v').first()).toHaveText('1,209');
 
@@ -74,11 +78,62 @@ test.describe('carga de datos y barra de origen', () => {
     await expect(page.locator('.card')).toHaveCount(0);
   });
 
-  test('una copia horaria de ayer muestra la fecha y "hace X h"', async ({ page }) => {
-    await mockData(page, { live: 'fail', snap: snapshot({ hoursAgo: 26 }) });
+  test('una copia de ayer dice «ayer a las…»', async ({ page }) => {
+    // Justo 24 h antes siempre es ayer, sea la hora que sea
+    await mockData(page, { live: 'fail', snap: snapshot({ hoursAgo: 24 }) });
     await page.goto('/');
     await waitLiveSettled(page);
-    await expect(page.locator('#source .src-main')).toContainText(/Actualizado a las \d+ \w+\.?, \d{2}:\d{2} \(hace 26 h\)/);
+    await expect(page.locator('#source .src-main')).toHaveText(/^Actualizado ayer a las \d{2}:\d{2}$/);
+  });
+
+  test('una copia de hace días dice «el 2 dic a las 13:09», sin mezclar formatos', async ({ page }) => {
+    await mockData(page, { live: 'fail', snap: snapshot({ hoursAgo: 24 * 6 + 3 }) });
+    await page.goto('/');
+    await waitLiveSettled(page);
+    await expect(page.locator('#source .src-main')).toHaveText(/^Actualizado el \d{1,2} [a-z]{3,4} a las \d{2}:\d{2}$/);
+  });
+
+  test('con el Ministerio caído enseña los precios de preciosgasolina.es, lo dice y los cita', async ({ page }) => {
+    const publicado = new Date(Date.now() - 7 * 3600_000); // hace 7 h
+    const snap = { ...snapshot(), origen: 'preciosgasolina', fechaDatos: publicado.toISOString(), web: 'https://preciosgasolina.es/datos/' };
+    await mockData(page, { live: 'fail', snap });
+    await page.goto('/');
+    await waitLiveSettled(page);
+
+    const src = page.locator('#source');
+    await expect(src).toHaveAttribute('data-kind', 'error');
+    // La hora es la de los precios publicados, no la de la última comprobación
+    await expect(src.locator('.src-main')).toHaveText(/^Actualizado (hoy|ayer) a las \d{2}:\d{2}$/);
+    await expect(src.locator('.src-sub')).toHaveText('Desde preciosgasolina.es · el Ministerio no responde, toca para reintentar');
+    const credit = page.locator('#credit');
+    await expect(credit).toBeVisible();
+    await expect(credit).toContainText('Fuente: Gasolina hoy (preciosgasolina.es), con datos del Ministerio para la Transición Ecológica y el Reto Demográfico (Geoportal de Gasolineras).');
+    await expect(credit).toContainText(/Datos de (hoy|ayer) a las \d{2}:\d{2}\./);
+    const link = credit.getByRole('link', { name: 'Gasolina hoy (preciosgasolina.es)' });
+    await expect(link).toHaveAttribute('href', 'https://preciosgasolina.es/datos/');
+    await expect(link).toHaveAttribute('rel', 'noopener');
+    await expect(page.locator('.card')).toHaveCount(6);
+  });
+
+  test('cuando el Ministerio vuelve, pasa solo al directo y quita la cita de preciosgasolina.es', async ({ page }) => {
+    let liveOk = false;
+    const snap = { ...snapshot(), origen: 'preciosgasolina', fechaDatos: new Date(Date.now() - 3600_000).toISOString(), web: 'https://preciosgasolina.es/datos/' };
+    await mockData(page, {
+      snap,
+      live: (route) => liveOk
+        ? route.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(RAW) })
+        : route.abort('failed'),
+    });
+    await page.goto('/');
+    await waitLiveSettled(page);
+    await expect(page.locator('#credit')).toBeVisible();
+
+    liveOk = true;
+    await page.locator('#source').click();
+    await expect(page.locator('#source')).toHaveAttribute('data-kind', 'live');
+    await expect(page.locator('#source .src-sub')).toHaveText('En directo del Ministerio');
+    await expect(page.locator('#credit')).toBeHidden();
+    await expect(page.locator('.card .price .v').first()).toHaveText('1,199');
   });
 });
 
@@ -270,9 +325,11 @@ test.describe('ficha de gasolinera', () => {
     const labels = page.locator('#chart svg text.axis-label.month');
     const hace = (dias, opts) => new Date(Date.now() - dias * 86400_000)
       .toLocaleString('es-ES', { timeZone: 'Europe/Madrid', ...opts }).replace('.', '');
-    // 7 días: aparece el día de hace 6 días
+    // 7 días: el primer día rotulado es el de hace 7 días si de él queda al menos medio día
+    // en el eje (antes de las 12:00 en Madrid) y, si no, el de hace 6 días
     await page.locator('#dRange').getByRole('radio', { name: '7 días' }).click();
-    await expect(labels.first()).toHaveText(new RegExp(` ${hace(6, { day: 'numeric' })}$`));
+    const primero = horaMadrid() <= 12 ? 7 : 6;
+    await expect(labels.first()).toHaveText(new RegExp(` ${hace(primero, { day: 'numeric' })}$`));
     // 90 días: aparece el mes de hace 60 días, aunque el histórico de prueba sea más corto
     await page.locator('#dRange').getByRole('radio', { name: '90 días' }).click();
     await expect(labels.filter({ hasText: new RegExp(`^${hace(60, { month: 'short' }).slice(0, 3)}$`) })).toHaveCount(1);
@@ -298,7 +355,10 @@ test.describe('ficha de gasolinera', () => {
     await page.locator('#dRange').getByRole('radio', { name: '7 días' }).click();
     await expect.poll(verticales).toBeGreaterThanOrEqual(6);
     await expect.poll(() => labels.count()).toBeGreaterThanOrEqual(6);
-    await expect(labels.last()).toHaveText(new RegExp(`^\\S+ ${dia(hoy)}$`));
+    // El día de hoy solo se rotula cuando ya ha pasado el 40 % del día (desde las 9:36 en Madrid);
+    // antes, la última etiqueta es la de ayer
+    const ultimo = horaMadrid() >= 24 * 0.4 ? hoy : new Date(hoy.getTime() - 86400_000);
+    await expect(labels.last()).toHaveText(new RegExp(`^\\S+ ${dia(ultimo)}$`));
 
     // 30 días: una raya por semana y la fecha de cada semana
     await page.locator('#dRange').getByRole('radio', { name: '30 días' }).click();

@@ -28,7 +28,12 @@ jobs:
         with:
           node-version: 22
 
-      - name: Descargar precios del Ministerio
+      # Siempre se pide primero al Ministerio. Si está caído (error 5xx, tiempo agotado o fallo de red),
+      # se usan los precios de preciosgasolina.es (solo si son más nuevos que la copia guardada) y se
+      # marca ministerio_caido=true; la Vigilancia sigue avisando cada 2 h. En cuanto el Ministerio
+      # responde, se vuelve a él sin tocar nada.
+      - name: Descargar precios (Ministerio y, si falla, preciosgasolina.es)
+        id: collect
         run: node scripts/collect.mjs
 
       - name: Guardar cambios
@@ -48,5 +53,5 @@ jobs:
       # healthchecks.io manda un correo aunque GitHub o el Worker de Cloudflare estén parados.
       # Se activa añadiendo el secreto HEALTHCHECK_URL (Settings → Secrets and variables → Actions).
       - name: Avisar a healthchecks.io
-        if: ${{ env.HEALTHCHECK_URL != '' }}
+        if: ${{ env.HEALTHCHECK_URL != '' && steps.collect.outputs.ministerio_caido != 'true' }}
         run: curl -fsS -m 10 --retry 3 -o /dev/null "$HEALTHCHECK_URL"

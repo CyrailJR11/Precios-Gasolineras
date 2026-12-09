@@ -17,8 +17,16 @@ const hours = (n) => new Date(T0.getTime() + n * 3600_000);
 
 // Servidor de prueba: responde lo que haya en `next` (cola) o, si está vacía, `body`
 let server, base, body = fixture, next = [], requests = 0;
+// Respaldo (preciosgasolina.es): por defecto también caído
+let respaldo = { status: 503, body: '' }, respaldoRequests = 0;
 before(async () => {
   server = createServer((req, res) => {
+    if (req.url.startsWith('/respaldo')) {
+      respaldoRequests++;
+      res.writeHead(respaldo.status, { 'Content-Type': 'text/csv; charset=utf-8' });
+      res.end(respaldo.body);
+      return;
+    }
     requests++;
     const r = next.shift() || { status: 200, body };
     res.writeHead(r.status, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -33,7 +41,25 @@ async function tmp() {
   return mkdtemp(join(tmpdir(), 'gg-test-'));
 }
 const readJ = async (p) => JSON.parse(await readFile(p, 'utf8'));
-const opts = (dataDir, now) => ({ apiUrl: base, dataDir, now, log: silent, retry: { delayMs: 1, tries: 3 } });
+const opts = (dataDir, now) => ({
+  apiUrl: base, dataDir, now, log: silent, retry: { delayMs: 1, tries: 3 },
+  respaldo: { url: base.replace(/\/17$/, '/respaldo.csv'), delayMs: 1, tries: 2, minEstaciones: 1 },
+});
+
+// CSV como el de preciosgasolina.es: dos comentarios, cabecera y filas (una de Madrid, que se descarta)
+const CSV_HEADER = 'id_ministerio,rotulo,marca,direccion,municipio,provincia,codigo_ine_provincia,comunidad,latitud,longitud,gasolina_95_eur_l,gasolina_98_eur_l,gasoleo_a_eur_l,gasoleo_premium_eur_l,glp_eur_l,gnc_eur_kg,abierta_24h,ficha,adblue_eur_l,gasoleo_b_eur_l,hvo_eur_l,gnl_eur_kg,gasolina_95_e10_eur_l,gasolina_98_e10_eur_l';
+const csv = (rows, fecha = '2026-11-18T07:10:00.123+00:00') => [
+  '# Gasolineras de venta al público de España con sus precios de hoy (euros con impuestos).',
+  `# Fuente: Gasolina hoy (preciosgasolina.es), con datos del Ministerio. Licencia CC BY 4.0 · Actualizado: ${fecha}`,
+  CSV_HEADER,
+  ...rows,
+].join('\n') + '\n';
+const CSV_OK = csv([
+  '1001,Repsol,repsol,"Carrer Nou, 1",Girona,Girona,17,Cataluña,41.98,2.82,1.259,1.459,1.499,,,,no,https://preciosgasolina.es/gasolineras/x-1001/,,,,,,',
+  '1003,Ballenoil,ballenoil,"Av. França, 2",Girona,Girona,17,Cataluña,41.99,2.83,1.249,,1.469,,,,si,https://preciosgasolina.es/gasolineras/x-1003/,,,,,,',
+  '9999,Nueva,,"Carrer Major, 3",Figueres,Girona,17,Cataluña,42.26,2.96,1.300,,1.500,,,,si,https://preciosgasolina.es/gasolineras/x-9999/,,,,,,',
+  '5,AVIA Garay,avia,"Avenida Garay, 23",Madrid,Madrid,28,Comunidad de Madrid,40.4,-3.7,1.525,,1.765,,,,no,https://preciosgasolina.es/gasolineras/x-5/,,,,,,',
+]);
 
 test('primera ejecución: crea latest.json, histórico por gasolinera y medias', async () => {
   body = fixture;
@@ -126,7 +152,10 @@ test('el Ministerio no responde nunca: falla sin estropear los datos existentes'
     await run(opts(dir, T0));
     const before = await readFile(join(dir, 'latest.json'), 'utf8');
     next = [{ status: 503, body: '' }, { status: 503, body: '' }, { status: 503, body: '' }];
+    respaldo = { status: 503, body: '' }; // el respaldo tampoco responde
+    respaldoRequests = 0;
     await assert.rejects(run(opts(dir, hours(1))), /HTTP 503/);
+    assert.equal(respaldoRequests, 2);
     assert.equal(await readFile(join(dir, 'latest.json'), 'utf8'), before);
   } finally {
     next = [];
@@ -200,6 +229,108 @@ test('un avg.json antiguo (solo Girona) se conserva como media de Girona', async
     assert.deepEqual(avg['17'].gA[0], [old, 1.6]);
   } finally {
     body = fixture;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('el Ministerio está caído: usa preciosgasolina.es y, cuando vuelve, vuelve al Ministerio solo', async () => {
+  const dir = await tmp();
+  try {
+    body = fixture;
+    await run(opts(dir, T0)); // copia del Ministerio
+    const antes = await readJ(join(dir, 'latest.json'));
+    const r1001 = antes.estaciones.find((s) => s.id === '1001');
+
+    next = [{ status: 503, body: '' }, { status: 503, body: '' }, { status: 503, body: '' }];
+    respaldo = { status: 200, body: CSV_OK };
+    const r = await run(opts(dir, hours(10)));
+    assert.equal(r.origen, 'preciosgasolina');
+    const latest = await readJ(join(dir, 'latest.json'));
+    assert.equal(latest.origen, 'preciosgasolina');
+    assert.equal(latest.fechaDatos, '2026-11-18T07:10:00.123Z');
+    assert.equal(latest.actualizado, hours(10).toISOString());
+    assert.match(latest.atribucion, /Gasolina hoy \(preciosgasolina\.es\)/);
+    assert.equal(latest.web, 'https://preciosgasolina.es/datos/');
+    // Solo Cataluña (la de Madrid se descarta); las que el respaldo no trae conservan su último dato
+    assert.deepEqual(latest.estaciones.map((s) => s.id), ['1001', '1003', '9999', '1002', '1004', '1005', '1006', '1007']);
+    assert.deepEqual(latest.estaciones.find((s) => s.id === '1004'), antes.estaciones.find((s) => s.id === '1004'));
+    // Precios del respaldo (los combustibles que no trae, con su último precio);
+    // nombre, dirección, horario, CP y localidad de la copia del Ministerio
+    const s1 = latest.estaciones.find((s) => s.id === '1001');
+    assert.deepEqual(s1.p, { ...r1001.p, g95: 1.259, g98: 1.459, gA: 1.499 });
+    for (const k of ['n', 'd', 'm', 'l', 'cp', 'h', 'lat', 'lon']) assert.deepEqual(s1[k], r1001[k], k);
+    // Una gasolinera que no estaba en la copia se completa con lo que trae el CSV
+    const nueva = latest.estaciones.find((s) => s.id === '9999');
+    assert.equal(nueva.d, 'Carrer Major, 3');
+    assert.equal(nueva.h, 'L-D: 24H');
+    assert.equal(nueva.pr, '17');
+    // El histórico apunta el precio nuevo y no marca como retirados los combustibles que el CSV no trae
+    const h = await readJ(join(dir, 'h', '1001.json'));
+    assert.deepEqual(h.g95.at(-1), [hours(10).getTime() / 1000, 1.259]);
+    assert.ok(Object.values(h).every((arr) => arr.at(-1)[1] !== null));
+
+    // El Ministerio vuelve: se usa otra vez él, sin tocar nada
+    next = [];
+    respaldoRequests = 0;
+    const r2 = await run(opts(dir, hours(11)));
+    assert.equal(r2.origen, 'ministerio');
+    assert.equal(respaldoRequests, 0);
+    const otra = await readJ(join(dir, 'latest.json'));
+    assert.equal(otra.origen, 'ministerio');
+    assert.equal(otra.atribucion, undefined);
+    assert.equal(otra.estaciones.length, 7);
+  } finally {
+    next = [];
+    respaldo = { status: 503, body: '' };
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('si el Ministerio responde con un error que no es una caída (404), no se usa el respaldo', async () => {
+  const dir = await tmp();
+  try {
+    next = [{ status: 404, body: '' }, { status: 404, body: '' }, { status: 404, body: '' }];
+    respaldo = { status: 200, body: CSV_OK };
+    respaldoRequests = 0;
+    await assert.rejects(run(opts(dir, T0)), /HTTP 404/);
+    assert.equal(respaldoRequests, 0);
+  } finally {
+    next = [];
+    respaldo = { status: 503, body: '' };
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('un CSV de respaldo con otro formato no se usa: se queda la última copia', async () => {
+  const dir = await tmp();
+  try {
+    body = fixture;
+    await run(opts(dir, T0));
+    const before = await readFile(join(dir, 'latest.json'), 'utf8');
+    next = [{ status: 503, body: '' }, { status: 503, body: '' }, { status: 503, body: '' }];
+    respaldo = { status: 200, body: 'id,nombre\n1,x\n' };
+    await assert.rejects(run(opts(dir, hours(1))), /HTTP 503/);
+    assert.equal(await readFile(join(dir, 'latest.json'), 'utf8'), before);
+  } finally {
+    next = [];
+    respaldo = { status: 503, body: '' };
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('siempre el dato más reciente: un respaldo más viejo que la copia guardada no la sustituye', async () => {
+  const dir = await tmp();
+  try {
+    body = fixture;
+    await run(opts(dir, hours(12))); // copia del Ministerio de las 09:00 del 18/11 (hora UTC)
+    const before = await readFile(join(dir, 'latest.json'), 'utf8');
+    next = [{ status: 503, body: '' }, { status: 503, body: '' }, { status: 503, body: '' }];
+    respaldo = { status: 200, body: CSV_OK }; // publicado a las 07:10 UTC del 18/11: más viejo
+    await assert.rejects(run(opts(dir, hours(13))), /HTTP 503/);
+    assert.equal(await readFile(join(dir, 'latest.json'), 'utf8'), before);
+  } finally {
+    next = [];
+    respaldo = { status: 503, body: '' };
     await rm(dir, { recursive: true, force: true });
   }
 });

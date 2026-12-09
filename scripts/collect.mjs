@@ -1,5 +1,7 @@
 // Recolector de precios de carburantes de Cataluña (Barcelona, Girona, Lleida y Tarragona).
 // Fuente oficial: Ministerio para la Transición Ecológica (Geoportal de Gasolineras).
+// Si la API del Ministerio está caída, se usan los precios de «Gasolina hoy» (preciosgasolina.es,
+// ver respaldo.mjs) y, en cuanto el Ministerio vuelve a responder, se vuelve a él solo.
 // Sin dependencias: requiere Node 18+ (fetch nativo).
 //
 // Genera:
@@ -13,6 +15,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { API_CCAA, CCAA, FUELS, FUEL_LABELS, transform, parseFechaMinisterio, isValidResponse } from '../docs/transform.mjs';
+import { fetchRespaldo, RESPALDO_ATRIBUCION, RESPALDO_NOMBRE, RESPALDO_WEB } from './respaldo.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const AVG_KEEP_DAYS = 400;
@@ -26,7 +29,7 @@ export async function fetchWithRetry(url, { tries = 4, fetchImpl = fetch, delayM
         headers: { Accept: 'application/json', 'User-Agent': 'precios-carburantes-cataluna/1.0' },
         signal: AbortSignal.timeout(timeoutMs),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
       const json = await res.json();
       if (!isValidResponse(json)) throw new Error('Respuesta sin estaciones');
       return json;
@@ -37,6 +40,18 @@ export async function fetchWithRetry(url, { tries = 4, fetchImpl = fetch, delayM
     }
   }
   throw lastErr;
+}
+
+/**
+ * ¿El error indica que el Ministerio está caído (y no que algo haya cambiado o esté mal)?
+ * Cuenta como caída: errores 5xx del servidor, tiempo de espera agotado o fallo de red.
+ * No cuenta: errores 4xx, JSON inválido o respuesta sin estaciones (podría ser un cambio de formato).
+ */
+export function isMinisterioCaido(err) {
+  if (!err) return false;
+  if (typeof err.status === 'number') return err.status >= 500 && err.status <= 599;
+  if (err.name === 'TimeoutError' || err.name === 'AbortError') return true;
+  return err instanceof TypeError && /fetch failed/i.test(err.message);
 }
 
 async function readJson(path, fallback) {
@@ -51,9 +66,11 @@ async function readJson(path, fallback) {
 /**
  * Añade al histórico de una gasolinera los precios que han cambiado.
  * Formato: { "g95": [[ts, precio], ...] }. Un combustible que deja de venderse se marca con null.
+ * Con `marcarRetirados = false` (fuente de respaldo, que no trae todos los combustibles) no se marca
+ * con null lo que falta: solo se apuntan los precios que llegan.
  * Modifica `h` y devuelve true si ha cambiado algo.
  */
-export function updateHistory(h, prices, ts) {
+export function updateHistory(h, prices, ts, marcarRetirados = true) {
   let dirty = false;
   for (const [k, v] of Object.entries(prices)) {
     const arr = (h[k] ||= []);
@@ -63,6 +80,7 @@ export function updateHistory(h, prices, ts) {
       dirty = true;
     }
   }
+  if (!marcarRetirados) return dirty;
   for (const k of Object.keys(h)) {
     const arr = h[k];
     if (!(k in prices) && arr.length && arr[arr.length - 1][1] !== null) {
@@ -106,6 +124,22 @@ export function updateProvinceAverages(all, stations, ts) {
   return all;
 }
 
+/**
+ * Junta la copia guardada con los precios del respaldo, que son más recientes: cada gasolinera y cada
+ * combustible se queda con su precio más nuevo. Lo que el respaldo no trae (gasolineras de venta
+ * restringida, la Gasolina 95 Premium...) conserva el último precio conocido.
+ */
+export function mergeMasReciente(previas, nuevas) {
+  const ids = new Set(nuevas.map((s) => String(s.id)));
+  return [
+    ...nuevas.map((s) => {
+      const prev = previas.get(String(s.id));
+      return prev ? { ...s, p: { ...prev.p, ...s.p } } : s;
+    }),
+    ...[...previas.values()].filter((s) => !ids.has(String(s.id))),
+  ];
+}
+
 /** Ejecuta una recogida completa. Todo es inyectable para poder probarlo. */
 export async function run({
   ccaa = CCAA,
@@ -114,10 +148,42 @@ export async function run({
   now = new Date(),
   fetchImpl = fetch,
   retry = {},
+  respaldo = {},
   log = console,
 } = {}) {
-  const raw = await fetchWithRetry(apiUrl, { fetchImpl, log, ...retry });
-  const stations = transform(raw);
+  const latestPath = join(dataDir, 'latest.json');
+  let raw, stations, origen, fechaDatos, errMinisterio;
+  try {
+    raw = await fetchWithRetry(apiUrl, { fetchImpl, log, ...retry });
+    stations = transform(raw);
+    origen = 'ministerio';
+    fechaDatos = now.toISOString();
+  } catch (e) {
+    // Solo se recurre al respaldo si el Ministerio está caído; si ha cambiado algo (4xx, otro
+    // formato...) se falla para que llegue el aviso y se revise.
+    if (!isMinisterioCaido(e)) throw e;
+    errMinisterio = e;
+    log.warn(`El Ministerio no responde (${e.message}): se usan los precios de ${RESPALDO_NOMBRE}.`);
+    const prev = await readJson(latestPath, null);
+    const previas = new Map((prev?.estaciones || []).map((s) => [String(s.id), s]));
+    let nuevas;
+    try {
+      ({ estaciones: nuevas, fechaDatos } = await fetchRespaldo({ previas, fetchImpl, log, ...respaldo }));
+    } catch (e2) {
+      log.warn(`El respaldo tampoco está disponible: ${e2.message}`);
+      throw e; // se queda la última copia; el CLI lo trata como caída del Ministerio
+    }
+    // Siempre el dato más reciente: si la copia guardada es igual de nueva o más que el respaldo
+    // (p. ej. el Ministerio respondió hace 30 min y el respaldo es de esta mañana), se queda la copia.
+    const fechaPrev = prev ? new Date(prev.fechaDatos || prev.actualizado) : null;
+    if (fechaPrev && !(new Date(fechaDatos) > fechaPrev)) {
+      log.warn(`El respaldo (${fechaDatos}) no es más reciente que la copia guardada (${fechaPrev.toISOString()}): se mantiene la copia.`);
+      throw e;
+    }
+    stations = mergeMasReciente(previas, nuevas);
+    origen = 'preciosgasolina';
+  }
+
   const ts = Math.floor(now.getTime() / 1000);
   const histDir = join(dataDir, 'h');
   await mkdir(histDir, { recursive: true });
@@ -127,7 +193,7 @@ export async function run({
     if (!/^\d+$/.test(String(s.id))) continue; // el id se usa como nombre de fichero
     const path = join(histDir, `${s.id}.json`);
     const h = await readJson(path, {});
-    if (updateHistory(h, s.p, ts)) {
+    if (updateHistory(h, s.p, ts, origen === 'ministerio')) {
       await writeFile(path, JSON.stringify(h));
       changed++;
     }
@@ -136,22 +202,51 @@ export async function run({
   const avgPath = join(dataDir, 'avg.json');
   await writeFile(avgPath, JSON.stringify(updateProvinceAverages(await readJson(avgPath, {}), stations, ts)));
 
-  const latest = {
-    fuente: 'Ministerio para la Transición Ecológica — Geoportal de Gasolineras',
-    ccaa,
-    fechaMinisterio: parseFechaMinisterio(raw.Fecha),
-    actualizado: now.toISOString(),
-    fuels: FUEL_LABELS,
-    estaciones: stations,
-  };
-  await writeFile(join(dataDir, 'latest.json'), JSON.stringify(latest));
+  const latest = origen === 'ministerio'
+    ? {
+      fuente: 'Ministerio para la Transición Ecológica — Geoportal de Gasolineras',
+      origen,
+      ccaa,
+      fechaMinisterio: parseFechaMinisterio(raw.Fecha),
+      fechaDatos,
+      actualizado: now.toISOString(),
+      fuels: FUEL_LABELS,
+      estaciones: stations,
+    }
+    : {
+      fuente: RESPALDO_NOMBRE,
+      origen,
+      atribucion: RESPALDO_ATRIBUCION,
+      web: RESPALDO_WEB,
+      ccaa,
+      fechaDatos, // cuándo publicó Gasolina hoy estos precios
+      actualizado: now.toISOString(), // cuándo se comprobó por última vez
+      fuels: FUEL_LABELS,
+      estaciones: stations,
+    };
+  await writeFile(latestPath, JSON.stringify(latest));
 
-  log.log(`OK: ${stations.length} estaciones, ${changed} con cambios de precio (${now.toISOString()})`);
-  return { stations: stations.length, changed };
+  log.log(`OK (${origen}): ${stations.length} estaciones, ${changed} con cambios de precio (${now.toISOString()})`);
+  return { stations: stations.length, changed, origen, errMinisterio };
 }
 
 if (process.argv[1] && resolve(fileURLToPath(import.meta.url)) === resolve(process.argv[1])) {
-  run().catch((e) => {
+  const { appendFile } = await import('node:fs/promises');
+  const output = (line) => (process.env.GITHUB_OUTPUT ? appendFile(process.env.GITHUB_OUTPUT, line + '\n') : null);
+  run().then(async (r) => {
+    if (r.origen !== 'ministerio') {
+      // La web se actualiza con el respaldo; la Vigilancia (cada 2 h) sigue avisando de la caída.
+      console.warn(`::warning::El Ministerio no responde (${r.errMinisterio.message}). Precios actualizados con el respaldo (preciosgasolina.es).`);
+      await output('ministerio_caido=true');
+    }
+  }).catch(async (e) => {
+    if (isMinisterioCaido(e)) {
+      // El Ministerio está caído y el respaldo tampoco responde: no es un fallo nuestro. Se termina
+      // sin error para no mandar un correo cada 30 minutos; la Vigilancia sigue avisando.
+      console.warn(`::warning::El Ministerio no responde (${e.message}) ni el respaldo. Se mantienen los últimos precios guardados.`);
+      await output('ministerio_caido=true');
+      return;
+    }
     console.error('ERROR:', e);
     process.exit(1);
   });

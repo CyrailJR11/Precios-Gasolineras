@@ -215,7 +215,7 @@ test.describe('sin conexión', () => {
     await expect(page.locator('h1')).toHaveText('Combustibles de Cataluña');
     expect(await page.locator('.card').count()).toBeGreaterThan(0);
     await expect(page.locator('#source')).toHaveAttribute('data-kind', 'error');
-    await expect(page.locator('#source')).toContainText('El Ministerio no responde');
+    await expect(page.locator('#source')).toContainText('no responde');
     await context.setOffline(false);
   });
 });
