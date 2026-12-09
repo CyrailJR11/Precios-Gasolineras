@@ -17,7 +17,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { CCAA, FUELS, PROVINCIAS, transform } from '../docs/transform.mjs';
-import { fetchWithRetry, updateHistory, updateAverages } from './collect.mjs';
+import { escribirSeguro, fetchWithRetry, leerHistorial, updateHistory, updateAverages } from './collect.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const API_HIST_CCAA =
@@ -142,8 +142,8 @@ export async function aplicar({ days, dataDir = join(ROOT, 'docs', 'data'), log 
   for (const [id, list] of byId) {
     if (!/^\d+$/.test(String(id))) continue; // el id se usa como nombre de fichero
     const path = join(histDir, `${id}.json`);
-    const merged = mergeStation(await readJson(path, null), list);
-    if (merged) { await writeFile(path, JSON.stringify(merged)); changed++; }
+    const merged = mergeStation(await leerHistorial(path, null), list);
+    if (merged) { await escribirSeguro(path, JSON.stringify(merged)); changed++; }
   }
   const avgPath = join(dataDir, 'avg.json');
   await writeFile(avgPath, JSON.stringify(mergeAverages(await readJson(avgPath, {}), days)));

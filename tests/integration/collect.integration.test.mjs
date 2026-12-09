@@ -179,14 +179,17 @@ test('un id raro no se usa como nombre de fichero (path traversal)', async () =>
   }
 });
 
-test('un histórico corrupto se rehace en vez de romper la ejecución', async () => {
+test('un histórico ilegible no se sobrescribe (nunca se pierde) y el resto se actualiza', async () => {
   const dir = await tmp();
   try {
     body = fixture;
     await mkdir(join(dir, 'h'), { recursive: true });
     await writeFile(join(dir, 'h', '1001.json'), '{roto');
-    await run(opts(dir, T0));
-    assert.deepEqual((await readJ(join(dir, 'h', '1001.json'))).g95, [[T0.getTime() / 1000, 1.279]]);
+    const r = await run(opts(dir, T0));
+    assert.ok(r.stations > 0);
+    assert.equal(await readFile(join(dir, 'h', '1001.json'), 'utf8'), '{roto');
+    assert.ok((await readdir(join(dir, 'h'))).every((f) => !f.includes('.tmp-')), 'no quedan temporales');
+    assert.ok((await readJ(join(dir, 'h', '1003.json'))).g95.length > 0);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -331,6 +334,22 @@ test('siempre el dato más reciente: un respaldo más viejo que la copia guardad
   } finally {
     next = [];
     respaldo = { status: 503, body: '' };
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('el historial nunca se pierde: un histórico largo se conserva entero tras recoger del Ministerio', async () => {
+  const dir = await tmp();
+  try {
+    body = fixture;
+    await mkdir(join(dir, 'h'), { recursive: true });
+    const viejo = { g95: Array.from({ length: 400 }, (_, i) => [1_700_000_000 + i * 86400, i === 200 ? null : 1.2 + (i % 7) / 100]) };
+    await writeFile(join(dir, 'h', '1001.json'), JSON.stringify(viejo));
+    await run(opts(dir, T0));
+    const h = await readJ(join(dir, 'h', '1001.json'));
+    assert.deepEqual(h.g95.slice(0, 400), viejo.g95);
+    assert.equal(h.g95.length, 401);
+  } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });

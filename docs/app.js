@@ -470,6 +470,18 @@ function stepAt(series, t) {
   return v;
 }
 
+// Quita los huecos (null) que van seguidos de otro precio: son días en que el Ministerio no
+// publicó ese combustible para la gasolinera, no que dejara de venderse. Así la línea no se
+// parte y se mantiene el último precio conocido. Si el último dato es null, se respeta.
+function puentear(series) {
+  if (!series || !series.length) return [];
+  const out = [];
+  let ultimoConPrecio = -1;
+  for (let i = series.length - 1; i >= 0; i--) if (series[i][1] != null) { ultimoConPrecio = i; break; }
+  series.forEach((p, i) => { if (p[1] != null || i > ultimoConPrecio) out.push(p); });
+  return out;
+}
+
 // Recorta una serie escalonada a [t0, t1] y la convierte en puntos de escalón
 function clip(series, t0, t1) {
   if (!series || !series.length) return [];
@@ -509,8 +521,8 @@ function drawChart() {
   table.innerHTML = '<tr><th>Fecha</th><th>Precio</th></tr>' + full.slice(from).reverse().map(([ts, v]) =>
     `<tr><td>${fmtDate(new Date(ts * 1000), { dateStyle: 'short', timeStyle: 'short' })}</td><td>${v == null ? 'No disponible' : fmtPrice(v) + ' €'}</td></tr>`).join('');
 
-  const st = clip(full, t0, t1);
-  const ref = clip((avgCache && avgCache[detail.st.pr] && avgCache[detail.st.pr][k]) || [], t0, t1);
+  const st = clip(puentear(full), t0, t1);
+  const ref = clip(puentear((avgCache && avgCache[detail.st.pr] && avgCache[detail.st.pr][k]) || []), t0, t1);
   const since = fmtDate(new Date(firstTs * 1000), { day: 'numeric', month: 'long', year: 'numeric' });
 
   if (!st.length) { box.innerHTML = '<div class="empty-chart">Aún no hay histórico para este combustible.</div>'; return; }
