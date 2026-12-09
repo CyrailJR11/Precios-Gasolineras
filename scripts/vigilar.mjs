@@ -1,6 +1,6 @@
-// Vigilancia: comprueba desde fuera que todo sigue funcionando y termina con error si algo falla.
-// Lo ejecuta el workflow "Vigilancia" (.github/workflows/vigilancia.yml). Cuando una ejecución falla,
-// GitHub manda un correo al dueño del repositorio, así que el aviso llega por correo y la web no cambia.
+// Vigilancia: comprueba desde fuera que todo sigue funcionando.
+// La usa el "Informe diario" (scripts/informe-diario.mjs), que manda un solo correo cada noche con el
+// resultado. También se puede ejecutar a mano (node scripts/vigilar.mjs): termina con error si algo falla.
 //
 // Comprueba:
 //   1. La web publicada en GitHub Pages responde (página, código y datos).

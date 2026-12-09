@@ -314,14 +314,14 @@ if (process.argv[1] && resolve(fileURLToPath(import.meta.url)) === resolve(proce
   const output = (line) => (process.env.GITHUB_OUTPUT ? appendFile(process.env.GITHUB_OUTPUT, line + '\n') : null);
   run().then(async (r) => {
     if (r.origen !== 'ministerio') {
-      // La web se actualiza con el respaldo; la Vigilancia (cada 2 h) sigue avisando de la caída.
+      // La web se actualiza con el respaldo; el Informe diario de cada noche cuenta la caída.
       console.warn(`::warning::El Ministerio no responde (${r.errMinisterio.message}). Precios actualizados con el respaldo (preciosgasolina.es).`);
       await output('ministerio_caido=true');
     }
   }).catch(async (e) => {
     if (isMinisterioCaido(e)) {
       // El Ministerio está caído y el respaldo tampoco responde: no es un fallo nuestro. Se termina
-      // sin error para no mandar un correo cada 30 minutos; la Vigilancia sigue avisando.
+      // sin error para no mandar un correo cada 30 minutos; el Informe diario lo cuenta.
       console.warn(`::warning::El Ministerio no responde (${e.message}) ni el respaldo. Se mantienen los últimos precios guardados.`);
       await completarCambios();
       await output('ministerio_caido=true');

@@ -1,0 +1,43 @@
+name: Informe diario
+
+# Una vez al día comprueba todo (web, datos, tarea de precios, API del Ministerio y sus pruebas de
+# contrato), resume todas las tareas de las últimas 24 horas y lo publica como una issue que menciona
+# al dueño del repositorio: llega UN solo correo con el informe completo. Cierra el informe anterior.
+# Sustituye a la antigua "Vigilancia" (cada 2 horas, un correo por fallo). No muestra nada en la web.
+on:
+  schedule:
+    # 21:50 UTC = 22:50 en Girona en invierno (23:50 en verano), al final del día
+    - cron: '50 21 * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+concurrency:
+  group: informe-diario
+  cancel-in-progress: false
+
+jobs:
+  informe:
+    name: Comprobar todo y mandar el informe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      # Si fallan no se corta aquí: el resultado va dentro del informe
+      - name: Pruebas de contrato con la API del Ministerio
+        id: contrato
+        continue-on-error: true
+        run: npm run test:contract
+
+      - name: Comprobar todo y publicar el informe
+        run: node scripts/informe-diario.mjs
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CONTRATO: ${{ steps.contrato.outcome }}

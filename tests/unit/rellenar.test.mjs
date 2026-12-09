@@ -82,3 +82,13 @@ test('descargar no pide más de MAX_DIAS días', async () => {
   await descargar({ dias: 100000, fetchImpl, retry: { tries: 1 }, pausaMs: 0, log: { log() {}, warn() {} } });
   assert.equal(n, MAX_DIAS);
 });
+
+test('descargar marca caida solo si todos los fallos son del Ministerio caído (5xx)', async () => {
+  const log = { log() {}, warn() {} };
+  const r503 = async () => ({ ok: false, status: 503, json: async () => ({}) });
+  const caida = await descargar({ dias: 2, fetchImpl: r503, retry: { tries: 1 }, pausaMs: 0, log });
+  assert.equal(caida.days.length, 0);
+  assert.equal(caida.caida, true);
+  const r404 = async () => ({ ok: false, status: 404, json: async () => ({}) });
+  assert.equal((await descargar({ dias: 2, fetchImpl: r404, retry: { tries: 1 }, pausaMs: 0, log })).caida, false);
+});
