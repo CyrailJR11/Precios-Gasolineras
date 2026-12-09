@@ -17,7 +17,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { CCAA, FUELS, PROVINCIAS, transform } from '../docs/transform.mjs';
-import { escribirSeguro, fetchWithRetry, leerHistorial, updateHistory, updateAverages } from './collect.mjs';
+import { escribirSeguro, fetchWithRetry, isMinisterioCaido, leerHistorial, updateHistory, updateAverages } from './collect.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const API_HIST_CCAA =
@@ -103,6 +103,7 @@ export async function descargar({
   dias = Math.max(1, Math.min(MAX_DIAS, Math.floor(dias)));
   const out = [];
   const fallidos = [];
+  let caidos = 0;
   for (let i = dias; i >= 1; i--) {
     const d = new Date(Date.UTC(hoy.getUTCFullYear(), hoy.getUTCMonth(), hoy.getUTCDate() - i));
     const fecha = fechaApi(d);
@@ -115,11 +116,13 @@ export async function descargar({
       log.log(`${fecha}: ${stations.length} gasolineras`);
     } catch (e) {
       fallidos.push(fecha);
+      if (isMinisterioCaido(e)) caidos++;
       log.warn(`${fecha}: sin datos (${e.message})`);
     }
     if (pausaMs && i > 1) await new Promise((r) => setTimeout(r, pausaMs));
   }
-  return { days: out, fallidos };
+  // caida: todos los días que han fallado lo han hecho porque el Ministerio no responde (5xx, red...)
+  return { days: out, fallidos, caida: fallidos.length > 0 && caidos === fallidos.length };
 }
 
 async function readJson(path, fallback) {
@@ -167,7 +170,12 @@ if (process.argv[1] && resolve(fileURLToPath(import.meta.url)) === resolve(proce
   try {
     if (cmd === 'descargar') {
       const t0 = Date.now();
-      const { days, fallidos } = await descargar({ dias: +arg('dias', 365) });
+      const { days, fallidos, caida } = await descargar({ dias: +arg('dias', 365) });
+      // En la prueba de un PR, si el Ministerio está caído no es culpa del cambio: se avisa y no falla
+      if (!days.length && caida && process.argv.includes('--tolerar-caida')) {
+        console.log('::warning title=Ministerio caído::No se ha podido descargar ningún día: el Ministerio no responde. Prueba omitida.');
+        process.exit(0);
+      }
       await writeFile(cache, JSON.stringify(days));
       console.log(`Descargados ${days.length} días en ${Math.round((Date.now() - t0) / 1000)} s` +
         (fallidos.length ? `; sin datos: ${fallidos.join(', ')}` : ''));

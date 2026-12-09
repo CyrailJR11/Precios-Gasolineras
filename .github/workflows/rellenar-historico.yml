@@ -34,13 +34,17 @@ jobs:
           node-version: 22
 
       - name: Descargar el histórico del Ministerio
-        run: node scripts/rellenar.mjs descargar --dias "${DIAS}" --cache "$RUNNER_TEMP/historico.json"
+        run: node scripts/rellenar.mjs descargar --dias "${DIAS}" --cache "$RUNNER_TEMP/historico.json" ${TOLERAR}
         env:
           DIAS: ${{ github.event_name == 'workflow_dispatch' && inputs.dias || '7' }}
+          # En un PR, si el Ministerio está caído la prueba se omite con un aviso en vez de fallar
+          TOLERAR: ${{ github.event_name == 'pull_request' && '--tolerar-caida' || '' }}
 
       - name: Prueba sin guardar (PR)
         if: ${{ github.event_name == 'pull_request' }}
-        run: node scripts/rellenar.mjs aplicar --cache "$RUNNER_TEMP/historico.json"
+        run: |
+          if [ ! -f "$RUNNER_TEMP/historico.json" ]; then echo "Sin datos descargados: prueba omitida"; exit 0; fi
+          node scripts/rellenar.mjs aplicar --cache "$RUNNER_TEMP/historico.json"
 
       - name: Añadir al histórico y guardar
         if: ${{ github.event_name == 'workflow_dispatch' }}
