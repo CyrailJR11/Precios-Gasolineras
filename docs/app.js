@@ -102,7 +102,6 @@ async function fetchLive(pr) {
 
 // Estado de la última actualización, para la barra de origen
 const meta = {
-  snapshotAt: null, // hora de la copia guardada en GitHub
   liveError: false, // la última consulta en directo falló
 };
 const isLoading = () => inFlight.size > 0;
@@ -112,7 +111,8 @@ function source() {
   const need = scopeProv() ? [scopeProv()] : ALL_PROVS;
   const lv = need.map((p) => src.live[p]);
   if (lv.every(Boolean)) return { live: true, at: new Date(Math.min(...lv.map((x) => x.at))) };
-  if (src.snap) return { live: false, at: new Date(src.snap.actualizado) };
+  // Copia guardada: la hora es la de los precios (en el respaldo, cuando los publicó preciosgasolina.es)
+  if (src.snap) return { live: false, at: new Date(src.snap.fechaDatos || src.snap.actualizado), respaldo: src.snap.origen === 'preciosgasolina' };
   const any = Object.values(src.live);
   return any.length ? { live: true, at: new Date(Math.min(...any.map((x) => x.at))) } : null;
 }
@@ -135,10 +135,13 @@ function refreshLive() {
   return p;
 }
 
-// "22:28" si es de hoy; "16 nov, 22:28" si no
+// "hoy a las 22:28", "ayer a las 22:28" o "el 16 nov a las 22:28" (siempre hora de Girona)
 function fmtWhen(date) {
   const hhmm = fmtDate(date, { hour: '2-digit', minute: '2-digit' });
-  return dayKey(date) === dayKey(new Date()) ? hhmm : fmtDate(date, { day: 'numeric', month: 'short' }) + ', ' + hhmm;
+  const hoy = dayKey(new Date());
+  if (dayKey(date) === hoy) return `hoy a las ${hhmm}`;
+  if (dayKey(new Date(date.getTime() + 86400000)) === hoy) return `ayer a las ${hhmm}`;
+  return `el ${fmtDate(date, { day: 'numeric', month: 'short' }).replace('.', '')} a las ${hhmm}`;
 }
 
 function fmtAgo(date) {
@@ -163,20 +166,36 @@ function renderSource() {
   } else {
     const at = d.at;
     kind = d.live ? 'live' : meta.liveError ? 'error' : 'saved';
-    main = `Actualizado a las ${fmtWhen(at)} (${fmtAgo(at)})`;
-    const origin = d.live ? 'En directo del Ministerio' : 'Copia de GitHub';
+    main = `Actualizado ${fmtWhen(at)} (${fmtAgo(at)})`;
+    // Primero de dónde salen los precios y luego qué pasa con el Ministerio
+    const origin = d.live ? 'En directo del Ministerio' : d.respaldo ? 'Desde preciosgasolina.es' : 'Copia del Ministerio';
     let extra;
-    if (loading) extra = 'Consultando al Ministerio…';
-    else if (meta.liveError) extra = 'El Ministerio no responde, toca para reintentar';
-    else if (d.live) extra = meta.snapshotAt ? `copia ${fmtWhen(meta.snapshotAt)}` : '';
+    if (loading) extra = 'consultando al Ministerio…';
+    else if (d.live) extra = '';
+    else if (meta.liveError) extra = d.respaldo ? 'el Ministerio no responde, toca para reintentar' : 'ahora no responde, toca para reintentar';
     else extra = 'toca para ver en directo';
     sub = extra ? `${origin} · ${extra}` : origin;
   }
+  renderCredit(d);
   el.dataset.kind = kind;
   // Icono de actualizar a la derecha: deja claro que la barra se puede tocar
   el.innerHTML = `<span class="src-dot" aria-hidden="true"></span><span class="src-text"><span class="src-main">${esc(main)}</span>${sub ? `<span class="src-sub">${esc(sub)}</span>` : ''}</span>`
     + '<svg class="src-ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg>';
   el.setAttribute('aria-busy', String(loading));
+}
+
+// Atribución obligatoria (CC BY 4.0) mientras se enseñan precios de preciosgasolina.es
+function renderCredit(d) {
+  const el = $('#credit');
+  if (!el) return;
+  const on = !!(d && !d.live && d.respaldo);
+  el.hidden = !on;
+  if (!on) { el.textContent = ''; return; }
+  const web = /^https:\/\/preciosgasolina\.es\//.test(src.snap.web || '') ? src.snap.web : 'https://preciosgasolina.es/datos/';
+  const when = fmtWhen(d.at); // «hoy a las…», «ayer a las…» o «el 2 dic a las…»
+  el.innerHTML = `Fuente: <a href="${esc(web)}" target="_blank" rel="noopener">Gasolina hoy (preciosgasolina.es)</a>, `
+    + 'con datos del Ministerio para la Transición Ecológica y el Reto Demográfico (Geoportal de Gasolineras). '
+    + `Datos ${esc(when.startsWith('el ') ? 'd' + when : 'de ' + when)}.`;
 }
 
 // Junta la copia guardada con lo que haya en directo (el directo manda en su provincia) y repinta
@@ -208,7 +227,6 @@ async function load() {
   const live = refreshLive();
   try {
     src.snap = await fetchSnapshot();
-    meta.snapshotAt = new Date(src.snap.actualizado);
     update();
   } catch { /* sin copia guardada: se espera al directo */ }
   const ok = await live;
