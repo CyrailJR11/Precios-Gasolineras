@@ -281,6 +281,34 @@ export async function run({
   return { stations: stations.length, changed, origen, errMinisterio };
 }
 
+/**
+ * Cuando no hay precios nuevos (Ministerio y respaldo sin novedades), se completa la copia guardada
+ * con el último cambio de cada gasolinera (las flechas) sin tocar los precios. Devuelve cuántas
+ * gasolineras han cambiado.
+ */
+export async function completarCambios({ dataDir = join(ROOT, 'docs', 'data'), log = console } = {}) {
+  const latestPath = join(dataDir, 'latest.json');
+  const latest = await readJson(latestPath, null);
+  if (!latest?.estaciones) return 0;
+  let n = 0;
+  for (const s of latest.estaciones) {
+    if (!/^\d+$/.test(String(s.id))) continue;
+    let h;
+    try { h = await leerHistorial(join(dataDir, 'h', `${s.id}.json`)); } catch { continue; }
+    const c = ultimosCambios(h, s.p);
+    const nuevo = Object.keys(c).length ? c : undefined;
+    if (JSON.stringify(nuevo) !== JSON.stringify(s.c)) {
+      if (nuevo) s.c = nuevo; else delete s.c;
+      n++;
+    }
+  }
+  if (n) {
+    await escribirSeguro(latestPath, JSON.stringify(latest));
+    log.log(`Flechas de precio completadas en ${n} gasolineras (precios sin cambios).`);
+  }
+  return n;
+}
+
 if (process.argv[1] && resolve(fileURLToPath(import.meta.url)) === resolve(process.argv[1])) {
   const { appendFile } = await import('node:fs/promises');
   const output = (line) => (process.env.GITHUB_OUTPUT ? appendFile(process.env.GITHUB_OUTPUT, line + '\n') : null);
@@ -295,6 +323,7 @@ if (process.argv[1] && resolve(fileURLToPath(import.meta.url)) === resolve(proce
       // El Ministerio está caído y el respaldo tampoco responde: no es un fallo nuestro. Se termina
       // sin error para no mandar un correo cada 30 minutos; la Vigilancia sigue avisando.
       console.warn(`::warning::El Ministerio no responde (${e.message}) ni el respaldo. Se mantienen los últimos precios guardados.`);
+      await completarCambios();
       await output('ministerio_caido=true');
       return;
     }
