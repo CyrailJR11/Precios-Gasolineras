@@ -26,7 +26,7 @@ export async function fetchWithRetry(url, { tries = 4, fetchImpl = fetch, delayM
         headers: { Accept: 'application/json', 'User-Agent': 'precios-carburantes-cataluna/1.0' },
         signal: AbortSignal.timeout(timeoutMs),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
       const json = await res.json();
       if (!isValidResponse(json)) throw new Error('Respuesta sin estaciones');
       return json;
@@ -37,6 +37,18 @@ export async function fetchWithRetry(url, { tries = 4, fetchImpl = fetch, delayM
     }
   }
   throw lastErr;
+}
+
+/**
+ * ¿El error indica que el Ministerio está caído (y no que algo haya cambiado o esté mal)?
+ * Cuenta como caída: errores 5xx del servidor, tiempo de espera agotado o fallo de red.
+ * No cuenta: errores 4xx, JSON inválido o respuesta sin estaciones (podría ser un cambio de formato).
+ */
+export function isMinisterioCaido(err) {
+  if (!err) return false;
+  if (typeof err.status === 'number') return err.status >= 500 && err.status <= 599;
+  if (err.name === 'TimeoutError' || err.name === 'AbortError') return true;
+  return err instanceof TypeError && /fetch failed/i.test(err.message);
 }
 
 async function readJson(path, fallback) {
@@ -151,7 +163,17 @@ export async function run({
 }
 
 if (process.argv[1] && resolve(fileURLToPath(import.meta.url)) === resolve(process.argv[1])) {
-  run().catch((e) => {
+  run().catch(async (e) => {
+    if (isMinisterioCaido(e)) {
+      // El Ministerio está caído: no es un fallo nuestro. Se termina sin error para no mandar un
+      // correo cada 30 minutos; la Vigilancia (cada 2 h) sigue avisando de que los datos son viejos.
+      console.warn(`::warning::El Ministerio no responde (${e.message}). Se mantienen los últimos precios guardados.`);
+      if (process.env.GITHUB_OUTPUT) {
+        const { appendFile } = await import('node:fs/promises');
+        await appendFile(process.env.GITHUB_OUTPUT, 'ministerio_caido=true\n');
+      }
+      return;
+    }
     console.error('ERROR:', e);
     process.exit(1);
   });
