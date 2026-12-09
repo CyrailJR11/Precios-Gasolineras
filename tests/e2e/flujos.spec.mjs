@@ -2,6 +2,12 @@
 import { test, expect } from '@playwright/test';
 import { mockData, waitLiveSettled, cardPrices, cardNames, GIRONA, RAW, RAW_CAT, snapshot, abrirZona } from './helpers.mjs';
 
+/** Hora actual en Madrid, con decimales (p. ej. 9,5 = 9:30). */
+const horaMadrid = () => {
+  const [h, m] = new Date().toLocaleString('en-GB', { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).split(':').map(Number);
+  return h + m / 60;
+};
+
 test.describe('carga de datos y barra de origen', () => {
   test('muestra los precios en directo del Ministerio, ordenados por precio', async ({ page }) => {
     await mockData(page);
@@ -270,9 +276,11 @@ test.describe('ficha de gasolinera', () => {
     const labels = page.locator('#chart svg text.axis-label.month');
     const hace = (dias, opts) => new Date(Date.now() - dias * 86400_000)
       .toLocaleString('es-ES', { timeZone: 'Europe/Madrid', ...opts }).replace('.', '');
-    // 7 días: aparece el día de hace 6 días
+    // 7 días: el primer día rotulado es el de hace 7 días si de él queda al menos medio día
+    // en el eje (antes de las 12:00 en Madrid) y, si no, el de hace 6 días
     await page.locator('#dRange').getByRole('radio', { name: '7 días' }).click();
-    await expect(labels.first()).toHaveText(new RegExp(` ${hace(6, { day: 'numeric' })}$`));
+    const primero = horaMadrid() <= 12 ? 7 : 6;
+    await expect(labels.first()).toHaveText(new RegExp(` ${hace(primero, { day: 'numeric' })}$`));
     // 90 días: aparece el mes de hace 60 días, aunque el histórico de prueba sea más corto
     await page.locator('#dRange').getByRole('radio', { name: '90 días' }).click();
     await expect(labels.filter({ hasText: new RegExp(`^${hace(60, { month: 'short' }).slice(0, 3)}$`) })).toHaveCount(1);
@@ -298,7 +306,10 @@ test.describe('ficha de gasolinera', () => {
     await page.locator('#dRange').getByRole('radio', { name: '7 días' }).click();
     await expect.poll(verticales).toBeGreaterThanOrEqual(6);
     await expect.poll(() => labels.count()).toBeGreaterThanOrEqual(6);
-    await expect(labels.last()).toHaveText(new RegExp(`^\\S+ ${dia(hoy)}$`));
+    // El día de hoy solo se rotula cuando ya ha pasado el 40 % del día (desde las 9:36 en Madrid);
+    // antes, la última etiqueta es la de ayer
+    const ultimo = horaMadrid() >= 24 * 0.4 ? hoy : new Date(hoy.getTime() - 86400_000);
+    await expect(labels.last()).toHaveText(new RegExp(`^\\S+ ${dia(ultimo)}$`));
 
     // 30 días: una raya por semana y la fecha de cada semana
     await page.locator('#dRange').getByRole('radio', { name: '30 días' }).click();
