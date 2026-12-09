@@ -107,8 +107,15 @@ test.describe('carga de datos y barra de origen', () => {
     await expect(src.locator('.src-sub')).toHaveText('Desde preciosgasolina.es · el Ministerio no responde, toca para reintentar');
     const credit = page.locator('#credit');
     await expect(credit).toBeVisible();
-    await expect(credit).toContainText('Fuente: Gasolina hoy (preciosgasolina.es), con datos del Ministerio para la Transición Ecológica y el Reto Demográfico (Geoportal de Gasolineras).');
-    await expect(credit).toContainText(/Datos de (hoy|ayer) a las \d{2}:\d{2}\./);
+    // Plegada en una sola línea para no ocupar pantalla en el móvil
+    const resumen = credit.locator('summary');
+    await expect(resumen).toHaveText('Fuente: Gasolina hoy (preciosgasolina.es)');
+    expect((await credit.boundingBox()).height).toBeLessThanOrEqual(44);
+    await expect(credit.locator('.credit-more')).toBeHidden();
+    await resumen.click();
+    await expect(credit.locator('.credit-more')).toBeVisible();
+    await expect(credit).toContainText('Precios de Gasolina hoy (preciosgasolina.es), con datos del Ministerio para la Transición Ecológica y el Reto Demográfico (Geoportal de Gasolineras).');
+    await expect(credit).toContainText(/Datos de (hoy|ayer) a las \d{2}:\d{2}\. Licencia CC BY 4\.0\./);
     const link = credit.getByRole('link', { name: 'Gasolina hoy (preciosgasolina.es)' });
     await expect(link).toHaveAttribute('href', 'https://preciosgasolina.es/datos/');
     await expect(link).toHaveAttribute('rel', 'noopener');
@@ -419,6 +426,69 @@ test('un día sin dato del combustible no parte la línea del gráfico', async (
   expect((d.match(/M/g) || []).length, `una sola línea continua: ${d}`).toBe(1);
   // La tabla sigue diciendo la verdad: ese día no hubo dato
   await expect(page.locator('#dTable')).toContainText('No disponible');
+});
+
+test('flecha en cada tarjeta: si el precio ha subido o bajado en su último cambio', async ({ page }) => {
+  const snap = snapshot();
+  const ts = Math.floor(Date.now() / 1000) - 3 * 86400;
+  snap.estaciones = snap.estaciones.map((s, i) => {
+    const p = s.p.g95;
+    if (p == null) return s;
+    if (i === 0) return { ...s, c: { g95: [Math.round((p - 0.02) * 1000) / 1000, ts] } }; // ha subido
+    if (i === 1) return { ...s, c: { g95: [Math.round((p + 0.015) * 1000) / 1000, ts] } }; // ha bajado
+    return s;
+  });
+  await mockData(page, { snap, live: (route) => route.abort('failed') });
+  await page.goto('/');
+  await waitLiveSettled(page);
+  await expect(page.locator('.card .trend.up')).toHaveCount(1);
+  await expect(page.locator('.card .trend.down')).toHaveCount(1);
+  await expect(page.locator('.card .trend.up')).toHaveAttribute('aria-label', /^Ha subido 2,0 cts\. desde el \d{1,2} \w+ \(antes \d,\d{3} €\)$/);
+  await expect(page.locator('.card .trend.down')).toHaveAttribute('aria-label', /^Ha bajado 1,5 cts\./);
+  // En la ficha se ve en texto
+  await page.locator('.card:has(.trend.up)').click();
+  await expect(page.locator('#dPrices .chg.up')).toHaveText(/^▲ 2,0 cts\. el \d{1,2} \w+$/);
+});
+
+test('la cabecera se recoge al bajar, vuelve arriba del todo y se abre con la pestaña', async ({ page }) => {
+  await mockData(page, { snap: snapshot({ raw: RAW_CAT }), liveBody: RAW_CAT });
+  await page.goto('/');
+  await waitLiveSettled(page);
+  const top = page.locator('#top');
+  const tab = page.locator('#topTab');
+  await expect(tab).toBeHidden();
+  await expect(page.locator('#q')).toBeVisible();
+  // La página tiene que poder bajar lo suficiente
+  await page.evaluate(() => { document.querySelector('main').style.minHeight = '3000px'; });
+  const yCarta = () => page.locator('#list').evaluate((e) => Math.round(e.getBoundingClientRect().top + window.scrollY));
+  // El hueco reservado arriba es la altura de la cabecera desplegada
+  await expect.poll(() => page.evaluate(() => parseFloat(getComputedStyle(document.body).paddingTop) - document.querySelector('#top').offsetHeight)).toBe(0);
+  const antes = await yCarta();
+
+  await page.evaluate(() => window.scrollBy(0, 400));
+  await expect(top).toHaveClass(/recogida/);
+  await expect(page.locator('#q')).toBeHidden();
+  await expect(tab).toBeVisible();
+  await expect(tab).toHaveAttribute('aria-expanded', 'false');
+  await expect(tab).toContainText(/Gasolina 95 · Toda Cataluña/);
+  expect((await top.boundingBox()).height).toBeLessThan(40);
+  expect(await yCarta(), 'recoger la cabecera no mueve la lista').toBe(antes);
+
+  // Con la pestaña se despliega aunque se esté abajo, y se puede usar
+  await tab.click();
+  await expect(top).not.toHaveClass(/recogida/);
+  await expect(page.locator('#q')).toBeVisible();
+  await expect(tab).toHaveAttribute('aria-expanded', 'true');
+  await expect(tab).toContainText('Ocultar filtros');
+  // Al seguir bajando se vuelve a recoger
+  await page.evaluate(() => window.scrollBy(0, 200));
+  await expect(top).toHaveClass(/recogida/);
+
+  // Arriba del todo aparece sola y la pestaña desaparece
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(top).not.toHaveClass(/recogida/);
+  await expect(page.locator('#q')).toBeVisible();
+  await expect(tab).toBeHidden();
 });
 
 test.describe('toda Cataluña', () => {

@@ -125,6 +125,9 @@ test('cambio de precio y combustible retirado se reflejan en el histórico', asy
     assert.deepEqual(h.g95, [[t0, 1.589], [t1, 1.579]]);
     assert.deepEqual(h.gP, [[t0, 1.799], [t1, null]]);
     assert.deepEqual(h.gA, [[t0, 1.689]], 'el diésel no cambió');
+    // latest.json lleva el último cambio para la flecha de la tarjeta
+    const st = (await readJ(join(dir, 'latest.json'))).estaciones.find((s) => String(s.id) === '1002');
+    assert.deepEqual(st.c, { g95: [1.589, t1] });
   } finally {
     body = fixture;
     await rm(dir, { recursive: true, force: true });

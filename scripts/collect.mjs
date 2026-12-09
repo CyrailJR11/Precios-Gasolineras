@@ -113,6 +113,28 @@ export function updateHistory(h, prices, ts, marcarRetirados = true) {
 }
 
 /**
+ * Último cambio de precio de cada combustible que se vende ahora: { g95: [precioAnterior, tsDelCambio] }.
+ * Los días sin dato (null) en medio se saltan, igual que en el gráfico. Sirve para la flecha de
+ * «ha subido / ha bajado» de cada gasolinera.
+ */
+export function ultimosCambios(h, prices) {
+  const out = {};
+  for (const [k, cur] of Object.entries(prices || {})) {
+    const arr = (h && h[k]) || [];
+    if (cur == null) continue;
+    let desde = null;
+    for (let i = arr.length - 1; i >= 0; i--) {
+      const [ts, v] = arr[i];
+      if (v == null) continue;
+      if (v === cur) { desde = ts; continue; }
+      if (desde != null) out[k] = [v, desde];
+      break;
+    }
+  }
+  return out;
+}
+
+/**
  * Añade la media provincial de cada combustible (solo venta al público y con al menos
  * AVG_MIN_STATIONS gasolineras). Borra los puntos de más de AVG_KEEP_DAYS días. Devuelve `avg`.
  */
@@ -224,6 +246,8 @@ export async function run({
       await escribirSeguro(path, JSON.stringify(h));
       changed++;
     }
+    const c = ultimosCambios(h, s.p);
+    if (Object.keys(c).length) s.c = c; else delete s.c;
   }
 
   const avgPath = join(dataDir, 'avg.json');
