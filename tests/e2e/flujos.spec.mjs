@@ -450,6 +450,47 @@ test('flecha en cada tarjeta: si el precio ha subido o bajado en su último camb
   await expect(page.locator('#dPrices .chg.up')).toHaveText(/^▲ 2,0 cts\. el \d{1,2} \w+$/);
 });
 
+test('la cabecera se recoge al bajar, vuelve arriba del todo y se abre con la pestaña', async ({ page }) => {
+  await mockData(page, { snap: snapshot({ raw: RAW_CAT }), liveBody: RAW_CAT });
+  await page.goto('/');
+  await waitLiveSettled(page);
+  const top = page.locator('#top');
+  const tab = page.locator('#topTab');
+  await expect(tab).toBeHidden();
+  await expect(page.locator('#q')).toBeVisible();
+  // La página tiene que poder bajar lo suficiente
+  await page.evaluate(() => { document.querySelector('main').style.minHeight = '3000px'; });
+  const yCarta = () => page.locator('#list').evaluate((e) => Math.round(e.getBoundingClientRect().top + window.scrollY));
+  // El hueco reservado arriba es la altura de la cabecera desplegada
+  await expect.poll(() => page.evaluate(() => parseFloat(getComputedStyle(document.body).paddingTop) - document.querySelector('#top').offsetHeight)).toBe(0);
+  const antes = await yCarta();
+
+  await page.evaluate(() => window.scrollBy(0, 400));
+  await expect(top).toHaveClass(/recogida/);
+  await expect(page.locator('#q')).toBeHidden();
+  await expect(tab).toBeVisible();
+  await expect(tab).toHaveAttribute('aria-expanded', 'false');
+  await expect(tab).toContainText(/Gasolina 95 · Toda Cataluña/);
+  expect((await top.boundingBox()).height).toBeLessThan(40);
+  expect(await yCarta(), 'recoger la cabecera no mueve la lista').toBe(antes);
+
+  // Con la pestaña se despliega aunque se esté abajo, y se puede usar
+  await tab.click();
+  await expect(top).not.toHaveClass(/recogida/);
+  await expect(page.locator('#q')).toBeVisible();
+  await expect(tab).toHaveAttribute('aria-expanded', 'true');
+  await expect(tab).toContainText('Ocultar filtros');
+  // Al seguir bajando se vuelve a recoger
+  await page.evaluate(() => window.scrollBy(0, 200));
+  await expect(top).toHaveClass(/recogida/);
+
+  // Arriba del todo aparece sola y la pestaña desaparece
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(top).not.toHaveClass(/recogida/);
+  await expect(page.locator('#q')).toBeVisible();
+  await expect(tab).toBeHidden();
+});
+
 test.describe('toda Cataluña', () => {
   test('por defecto muestra las 4 provincias y pide al Ministerio toda la comunidad', async ({ page }) => {
     const urls = [];

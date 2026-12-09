@@ -335,6 +335,60 @@ window.addEventListener('scroll', () => {
   if (!$('#zonaPanel').hidden && Math.abs(window.scrollY - zonaScrollY) > 40) toggleZona(false);
 }, { passive: true });
 
+// ---------- Cabecera que se recoge ----------
+// Al bajar por la lista se recoge en una pestaña («Gasolina 95 · Toda Cataluña ▾») para dejar
+// más pantalla; al volver arriba del todo se despliega sola. La pestaña la abre y la cierra a mano.
+// La cabecera es fija y el cuerpo reserva su altura, así recogerla no mueve la lista.
+const cab = { recogida: false, manual: false, desde: 0 };
+const ARRIBA = 4, RECOGER = 80, VOLVER_A_RECOGER = 60;
+
+function setRecogida(on) {
+  cab.recogida = on;
+  $('#top').classList.toggle('recogida', on);
+  const body = $('#topBody');
+  if (on) body.setAttribute('inert', ''); else body.removeAttribute('inert');
+  if (on && !$('#zonaPanel').hidden) toggleZona(false);
+  pintaPestana();
+}
+
+function pintaPestana() {
+  const tab = $('#topTab');
+  tab.hidden = window.scrollY <= ARRIBA && !cab.recogida;
+  tab.setAttribute('aria-expanded', String(!cab.recogida));
+  const fuel = state.data ? state.data.fuels[state.fuel] : '';
+  $('#topTabTxt').textContent = cab.recogida
+    ? [fuel, $('#zonaMain').textContent].filter(Boolean).join(' · ')
+    : 'Ocultar filtros';
+  tab.setAttribute('aria-label', cab.recogida ? `Mostrar filtros (${$('#topTabTxt').textContent})` : 'Ocultar filtros');
+}
+
+function enCabecera() {
+  const a = document.activeElement;
+  return a && $('#topBody').contains(a) && /^(INPUT|SELECT)$/.test(a.tagName);
+}
+
+window.addEventListener('scroll', () => {
+  const y = window.scrollY;
+  if (y <= ARRIBA) { cab.manual = false; if (cab.recogida) setRecogida(false); }
+  else if (!cab.recogida && !enCabecera()
+    && (cab.manual ? y - cab.desde > VOLVER_A_RECOGER : y > RECOGER)) { cab.manual = false; setRecogida(true); }
+  pintaPestana();
+}, { passive: true });
+
+$('#topTab').addEventListener('click', () => {
+  if (cab.recogida) { cab.manual = true; cab.desde = window.scrollY; setRecogida(false); }
+  else { cab.manual = false; setRecogida(true); }
+});
+
+// El cuerpo de la página deja hueco a la cabecera desplegada; mientras está recogida se mantiene
+// ese hueco, así la lista no se mueve. La pestaña cuelga por debajo y no cuenta.
+const inner = $('#top .top-inner');
+new ResizeObserver(() => {
+  // Solo con la cabecera desplegada del todo (ni recogida ni a medio animar)
+  if (cab.recogida || inner.scrollHeight > inner.offsetHeight + 1) return;
+  document.documentElement.style.setProperty('--top-h', `${$('#top').offsetHeight}px`);
+}).observe(inner);
+
 function setZona(change) {
   const z = state.zona;
   Object.assign(z, change);
@@ -377,6 +431,7 @@ function filtered() {
 }
 
 function render() {
+  pintaPestana();
   if (!state.data) return;
   const rows = filtered();
   const fuel = state.fuel;

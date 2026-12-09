@@ -427,3 +427,31 @@ body {
 .top h1 { text-align: center; }
 #nearControls { justify-content: center; }
 #nearControls .field { text-align: center; }
+
+/* ---------- Cabecera que se recoge al bajar ---------- */
+/* Fija arriba; la página deja hueco a su altura desplegada (--top-h, lo calcula app.js) */
+.top { position: fixed; top: 0; left: 0; right: 0; }
+body { padding-top: var(--top-h, 268px); }
+.top-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows .25s ease, opacity .2s ease; }
+.top-inner { min-height: 0; overflow: hidden; display: grid; gap: 6px; padding: 6px; margin: -6px; }
+.top.recogida { padding-bottom: 0; }
+.top.recogida .top-body { grid-template-rows: 0fr; opacity: 0; }
+/* Mientras se recoge, que no se vea nada por fuera (sombras, foco) */
+.top.recogida .top-inner { visibility: hidden; transition: visibility 0s .25s; }
+
+/* Pestaña que cuelga bajo la cabecera, centrada */
+.top-tab {
+  position: absolute; top: 100%; left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 4px; max-width: calc(100% - 32px);
+  min-height: 40px; padding: 0 14px 2px 16px; border: 0; border-radius: 0 0 14px 14px;
+  background: var(--hdr); color: #fff; font-family: inherit; font-size: 14px; font-weight: 600; line-height: 1.2; cursor: pointer;
+  box-shadow: 0 6px 14px var(--hdr-glow); -webkit-tap-highlight-color: transparent;
+}
+.top-tab-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-shadow: 0 1px 2px rgba(0, 0, 0, .25); }
+.top-tab .chev { flex: none; transition: transform .2s; }
+.top-tab[aria-expanded="true"] .chev { transform: rotate(180deg); }
+.top-tab:focus-visible { outline: 3px solid #fde047; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .top-body, .top-tab .chev { transition: none; }
+  .top.recogida .top-inner { transition: none; }
+}
