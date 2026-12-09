@@ -7,7 +7,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile, mkdir } from 'node:fs/promis
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { run } from '../../scripts/collect.mjs';
+import { run, completarCambios } from '../../scripts/collect.mjs';
 
 const fixture = JSON.parse(readFileSync(new URL('../fixtures/ministerio-girona.json', import.meta.url), 'utf8'));
 const clone = () => JSON.parse(JSON.stringify(fixture));
@@ -352,6 +352,31 @@ test('el historial nunca se pierde: un histórico largo se conserva entero tras 
     const h = await readJ(join(dir, 'h', '1001.json'));
     assert.deepEqual(h.g95.slice(0, 400), viejo.g95);
     assert.equal(h.g95.length, 401);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('sin precios nuevos: la copia guardada se completa con las flechas sin tocar los precios', async () => {
+  const dir = await tmp();
+  try {
+    body = fixture;
+    await run(opts(dir, T0));
+    const t0 = T0.getTime() / 1000;
+    // Una copia antigua sin flechas y un histórico con una bajada
+    const latest = await readJ(join(dir, 'latest.json'));
+    for (const s of latest.estaciones) delete s.c;
+    await writeFile(join(dir, 'latest.json'), JSON.stringify(latest));
+    const st = latest.estaciones.find((s) => String(s.id) === '1002');
+    await writeFile(join(dir, 'h', '1002.json'), JSON.stringify({ g95: [[t0 - 86400, st.p.g95 + 0.02], [t0, st.p.g95]] }));
+    assert.ok(await completarCambios({ dataDir: dir, log: silent }) >= 1);
+    const despues = await readJ(join(dir, 'latest.json'));
+    const st2 = despues.estaciones.find((s) => String(s.id) === '1002');
+    assert.deepEqual(st2.c.g95, [st.p.g95 + 0.02, t0]);
+    assert.deepEqual(st2.p, st.p);
+    assert.equal(despues.actualizado, latest.actualizado);
+    // Repetirlo no cambia nada
+    assert.equal(await completarCambios({ dataDir: dir, log: silent }), 0);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
