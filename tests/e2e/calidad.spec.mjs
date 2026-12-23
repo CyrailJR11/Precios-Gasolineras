@@ -98,6 +98,7 @@ test.describe('accesibilidad (axe, WCAG 2.1 AA)', () => {
     await expect(dFav).toHaveAttribute('aria-pressed', 'false');
     await page.keyboard.press('Space');
     await page.keyboard.press('Escape');
+    await expect(page.locator('#detail')).toBeHidden();
     await mostrarFiltros(page);
     await fav.focus();
     await page.keyboard.press('Enter');
