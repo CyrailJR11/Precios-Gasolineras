@@ -784,3 +784,22 @@ test('todos los precios llevan su unidad, €/L', async ({ page }) => {
   const flecha = page.locator('.card .trend').first();
   if (await flecha.count()) await expect(flecha).toHaveAttribute('aria-label', /antes \d,\d{3} €\/L/);
 });
+
+for (const scheme of ['light', 'dark']) {
+  test(`precios baratos en verde de cartel y flecha de subida en rojo vivo (${scheme})`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await mockData(page);
+    await page.goto('/');
+    await waitLiveSettled(page);
+    const estilo = (loc) => loc.evaluate((el) => { const s = getComputedStyle(el); return { color: s.color, bg: s.backgroundColor }; });
+    // Verde vivo #3ddc84 sobre fondo casi negro, en claro y en oscuro
+    const barato = await estilo(page.locator('.card:has(.delta.below) .price .v').first());
+    expect(barato).toEqual({ color: 'rgb(61, 220, 132)', bg: 'rgb(11, 13, 16)' });
+    expect(await estilo(page.locator('#summary .stat').first().locator('.v'))).toEqual(barato);
+    // Las tarjetas caras no llevan el fondo de cartel
+    const caro = page.locator('.card:has(.delta.above) .price .v').first();
+    if (await caro.count()) expect((await estilo(caro)).bg).toBe('rgba(0, 0, 0, 0)');
+    const sube = page.locator('.card .trend.up').first();
+    if (await sube.count()) expect((await estilo(sube)).color).toBe(scheme === 'light' ? 'rgb(220, 38, 38)' : 'rgb(255, 77, 77)');
+  });
+}

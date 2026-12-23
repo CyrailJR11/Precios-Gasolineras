@@ -477,3 +477,30 @@ body { padding-top: var(--top-h, 268px); }
 .actions .btn { white-space: nowrap; }
 .fav-mark { display: inline-flex; color: var(--star); }
 .fav-mark svg { width: 15px; height: 15px; fill: currentColor; }
+
+/* =====================================================================
+   Verde «cartel de gasolinera» y flechas rojas más vivas (23/12/2026).
+   - Los precios baratos de las tarjetas y la «Más barata» del resumen
+     se ven como los dígitos de un cartel: verde vivo sobre fondo negro,
+     igual en claro y en oscuro (contraste > 9:1).
+   - En oscuro, todo lo verde usa ese mismo verde vivo.
+   - La flecha de subida usa un rojo más intenso y un fondo algo más marcado.
+   ===================================================================== */
+:root { --led: #3ddc84; --led-bg: #0b0d10; --led-glow: rgba(61, 220, 132, .45); --up: #dc2626; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --good: #3ddc84; --tile-1: #3ddc84; --up: #ff4d4d; }
+}
+:root[data-theme="dark"] { --good: #3ddc84; --tile-1: #3ddc84; --up: #ff4d4d; }
+
+.card:has(.delta.below) .price .v,
+.summary .stat:nth-child(1) .v {
+  display: inline-block; padding: 1px 7px; border-radius: 7px;
+  background: var(--led-bg); color: var(--led); text-shadow: 0 0 10px var(--led-glow);
+}
+.summary .stat:nth-child(1) .v .u { color: #a9b3bf; text-shadow: none; }
+
+.trend.up { background: color-mix(in srgb, var(--up) 22%, transparent); color: var(--up); }
+.trend.up svg { stroke-width: 2.6; }
+.chg.up, .delta.above, .card:has(.delta.above) .price .v { color: var(--up); }
+.card:has(.delta.above) { box-shadow: inset 5px 0 0 var(--up), var(--shadow); }
+@media (prefers-reduced-motion: reduce) { .card:has(.delta.below) .price .v, .summary .stat:nth-child(1) .v { text-shadow: none; } }
