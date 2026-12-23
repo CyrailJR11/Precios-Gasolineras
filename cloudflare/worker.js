@@ -12,30 +12,46 @@ const REPO = 'Precios-Gasolineras';
 const WORKFLOW = 'precios.yml';
 const BRANCH = 'main';
 
-export async function dispatch(env, fetchImpl = fetch) {
-  if (!env.GITHUB_TOKEN) {
-    console.error('Falta el secreto GITHUB_TOKEN: no se puede lanzar la tarea');
-    return { ok: false, status: 0, error: 'sin token' };
+/** Lanza la tarea «Actualizar precios» de GitHub (workflow_dispatch). El token va en un campo privado. */
+export class LanzadorTarea {
+  #token; #fetchImpl;
+
+  constructor(token, fetchImpl = fetch) {
+    this.#token = token || '';
+    this.#fetchImpl = fetchImpl;
   }
-  const res = await fetchImpl(`https://api.github.com/repos/${OWNER}/${REPO}/actions/workflows/${WORKFLOW}/dispatches`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${env.GITHUB_TOKEN}`,
-      Accept: 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2022-11-28',
-      'User-Agent': 'gasolina-girona-cron',
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ ref: BRANCH }),
-  });
-  // GitHub responde 204 sin contenido cuando la tarea se ha lanzado
-  if (res.status === 204) {
-    console.log('Tarea "Actualizar precios" lanzada');
-    return { ok: true, status: 204 };
+
+  get url() { return `https://api.github.com/repos/${OWNER}/${REPO}/actions/workflows/${WORKFLOW}/dispatches`; }
+
+  async lanzar() {
+    if (!this.#token) {
+      console.error('Falta el secreto GITHUB_TOKEN: no se puede lanzar la tarea');
+      return { ok: false, status: 0, error: 'sin token' };
+    }
+    const res = await this.#fetchImpl(this.url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${this.#token}`,
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'gasolina-girona-cron',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ ref: BRANCH }),
+    });
+    // GitHub responde 204 sin contenido cuando la tarea se ha lanzado
+    if (res.status === 204) {
+      console.log('Tarea "Actualizar precios" lanzada');
+      return { ok: true, status: 204 };
+    }
+    const error = (await res.text()).slice(0, 300);
+    console.error(`GitHub respondió ${res.status}: ${error}`);
+    return { ok: false, status: res.status, error };
   }
-  const error = (await res.text()).slice(0, 300);
-  console.error(`GitHub respondió ${res.status}: ${error}`);
-  return { ok: false, status: res.status, error };
+}
+
+export function dispatch(env, fetchImpl = fetch) {
+  return new LanzadorTarea(env.GITHUB_TOKEN, fetchImpl).lanzar();
 }
 
 // ---------- Puente al Ministerio ----------
@@ -60,28 +76,49 @@ const responder = (status, cuerpo, extra = {}) => new Response(typeof cuerpo ===
   status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...extra },
 });
 
-export async function puente(request, env, fetchImpl = fetch) {
-  const url = new URL(request.url);
-  if (request.method !== 'GET') return responder(405, { error: 'Solo GET' });
-  if (!url.pathname.startsWith('/ministerio/')) return responder(404, { error: 'No existe' });
-  const auth = request.headers.get('Authorization') || '';
-  if (!mismoToken(auth.replace(/^Bearer /, ''), env.PROXY_TOKEN)) return responder(401, { error: 'No autorizado' });
-  const ruta = url.pathname.slice('/ministerio/'.length);
-  if (!RUTAS.test(ruta)) return responder(404, { error: 'Ruta no permitida' });
-  const colo = request.cf?.colo || '';
-  try {
-    const res = await fetchImpl(MINISTERIO + ruta, {
-      headers: { Accept: 'application/json', 'User-Agent': 'precios-carburantes-cataluna/1.0' },
-      signal: AbortSignal.timeout(50_000),
-    });
-    const cuerpo = await res.text();
-    if (!res.ok) console.error(`El Ministerio respondió ${res.status} desde ${colo}`);
-    return responder(res.status, cuerpo, { 'X-Colo': colo });
-  } catch (e) {
-    console.error(`No se llega al Ministerio desde ${colo}: ${e.message}`);
-    // 504: para el recolector cuenta como «Ministerio caído» y pasa al respaldo
-    return responder(504, { error: 'El Ministerio no responde' }, { 'X-Colo': colo });
+/** El puente: atiende /ministerio/<ruta> con el token PROXY_TOKEN y lo pide al Ministerio tal cual */
+export class PuenteMinisterio {
+  #token; #fetchImpl;
+
+  constructor(token, fetchImpl = fetch) {
+    this.#token = token;
+    this.#fetchImpl = fetchImpl;
   }
+
+  /** ¿La ruta (sin /ministerio/) es una de las de precios de Cataluña? */
+  static permitida(ruta) { return RUTAS.test(ruta); }
+
+  autorizado(request) {
+    const auth = request.headers.get('Authorization') || '';
+    return mismoToken(auth.replace(/^Bearer /, ''), this.#token);
+  }
+
+  async atender(request) {
+    const url = new URL(request.url);
+    if (request.method !== 'GET') return responder(405, { error: 'Solo GET' });
+    if (!url.pathname.startsWith('/ministerio/')) return responder(404, { error: 'No existe' });
+    if (!this.autorizado(request)) return responder(401, { error: 'No autorizado' });
+    const ruta = url.pathname.slice('/ministerio/'.length);
+    if (!PuenteMinisterio.permitida(ruta)) return responder(404, { error: 'Ruta no permitida' });
+    const colo = request.cf?.colo || '';
+    try {
+      const res = await this.#fetchImpl(MINISTERIO + ruta, {
+        headers: { Accept: 'application/json', 'User-Agent': 'precios-carburantes-cataluna/1.0' },
+        signal: AbortSignal.timeout(50_000),
+      });
+      const cuerpo = await res.text();
+      if (!res.ok) console.error(`El Ministerio respondió ${res.status} desde ${colo}`);
+      return responder(res.status, cuerpo, { 'X-Colo': colo });
+    } catch (e) {
+      console.error(`No se llega al Ministerio desde ${colo}: ${e.message}`);
+      // 504: para el recolector cuenta como «Ministerio caído» y pasa al respaldo
+      return responder(504, { error: 'El Ministerio no responde' }, { 'X-Colo': colo });
+    }
+  }
+}
+
+export function puente(request, env, fetchImpl = fetch) {
+  return new PuenteMinisterio(env.PROXY_TOKEN, fetchImpl).atender(request);
 }
 
 export default {

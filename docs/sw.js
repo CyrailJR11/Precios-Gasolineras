@@ -1,6 +1,6 @@
 // Service worker: la interfaz funciona sin conexión y los datos se piden siempre a la red primero.
-const CACHE = 'gg-v25';
-const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'transform.mjs', 'comarcas.mjs', 'calculos.mjs','manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
+const CACHE = 'gg-v26';
+const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'transform.mjs', 'comarcas.mjs', 'calculos.mjs', 'formato.mjs', 'dominio.mjs', 'series.mjs', 'vistas.mjs', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

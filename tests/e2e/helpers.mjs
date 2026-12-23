@@ -113,9 +113,16 @@ export async function abrirZona(page) {
 
 /** Si la cabecera se ha recogido al bajar por la lista, la despliega con su pestaña, como haría la persona. */
 export async function mostrarFiltros(page) {
+  // Primero, que la página deje de moverse: al cerrar la ficha el navegador devuelve el foco a la
+  // tarjeta y puede hacer scroll, y ese scroll volvería a recoger la cabecera recién desplegada
+  await page.waitForFunction(() => new Promise((ok) => {
+    const y = scrollY;
+    requestAnimationFrame(() => requestAnimationFrame(() => ok(scrollY === y)));
+  }), null, { timeout: 5000 });
   const tab = page.locator('#topTab');
   if (await tab.isVisible() && (await tab.getAttribute('aria-expanded')) === 'false') await tab.click();
   await expect(page.locator('#favBtn')).toBeVisible();
+  await expect(page.locator('#topBody')).not.toHaveAttribute('inert', '');
   // Espera a que acabe la animación de desplegar (si no, los colores a medio camino confunden a axe)
   await page.waitForFunction(() => document.getAnimations()
     .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity)

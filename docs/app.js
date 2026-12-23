@@ -1,6 +1,13 @@
 import { API_BASE, API_CCAA, CCAA, PROVINCIAS, FUEL_LABELS, transform, isValidResponse } from './transform.mjs';
 import { comarcaDe } from './comarcas.mjs';
-import { ahorro, precioEfectivo, costeDesvio, mejorDia, DIAS, LITROS_DEFECTO } from './calculos.mjs';
+import { ahorro, costeDesvio, mejorDia, DIAS, LITROS_DEFECTO } from './calculos.mjs';
+import { esc, eurL, fmtCts, fmtDate, fmtEurL, fmtEuros, fmtKm, fmtWhen } from './formato.mjs';
+import {
+  Catalogo, Filtro, OrdenPorDistancia, OrdenPorLoQueCompensa, OrdenPorPrecio,
+  PorRadio, PorTexto, PorZona, SoloFavoritas, VentaRestringida,
+} from './dominio.mjs';
+import { normAvg } from './series.mjs';
+import { VistaGrafico, VistaLista, VistaPodio, VistaResumen } from './vistas.mjs';
 
 const $ =(s) => document.querySelector(s);
 const FUEL_ORDER = ['g95', 'gA', 'g98', 'gP', 'g95p', 'e10', 'glp', 'hvo', 'gB', 'gnc', 'adb'];
@@ -57,26 +64,6 @@ const esFav = (id) => favs.has(id);
 function toggleFav(id) {
   if (favs.has(id)) favs.delete(id); else favs.add(id);
   store.set('favs', [...favs]);
-}
-const STAR = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path d="M12 3.2l2.7 5.5 6 .9-4.35 4.25 1.03 6L12 17l-5.38 2.85 1.03-6L3.3 9.6l6-.9z"/></svg>';
-
-const fmtPrice = (v) => v.toFixed(3).replace('.', ',');
-// Precio con su unidad: en texto «1,199 €/L»; en HTML la unidad va aparte para poder hacerla más pequeña
-const fmtEurL = (v) => `${fmtPrice(v)} €/L`;
-const eurL = (v) => `${fmtPrice(v)} <span class="u">€/L</span>`;
-const fmtKm = (km) => (km < 1 ? `${Math.round(km * 1000)} m` : `${km.toFixed(km < 10 ? 1 : 0).replace('.', ',')} km`);
-// Todas las horas se muestran en hora de Girona (España), aunque el móvil esté en otra zona horaria
-const TZ = 'Europe/Madrid';
-const fmtDate = (d, opts) => d.toLocaleString('es-ES', { timeZone: TZ, ...opts });
-const dayKey = (d) => d.toLocaleDateString('es-ES', { timeZone: TZ });
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const norm = (s) => String(s || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-
-function haversine(a, b) {
-  const R = 6371, rad = Math.PI / 180;
-  const dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
-  const x = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(x));
 }
 
 // ---------- Carga ----------
@@ -152,15 +139,6 @@ function refreshLive() {
   return p;
 }
 
-// "hoy a las 22:28", "ayer a las 22:28" o "el 16 nov a las 22:28" (siempre hora de Girona)
-function fmtWhen(date) {
-  const hhmm = fmtDate(date, { hour: '2-digit', minute: '2-digit' });
-  const hoy = dayKey(new Date());
-  if (dayKey(date) === hoy) return `hoy a las ${hhmm}`;
-  if (dayKey(new Date(date.getTime() + 86400000)) === hoy) return `ayer a las ${hhmm}`;
-  return `el ${fmtDate(date, { day: 'numeric', month: 'short' }).replace('.', '')} a las ${hhmm}`;
-}
-
 // Barra bajo el título: cuándo se actualizó por última vez y de dónde salen los precios
 function renderSource() {
   const el = $('#source');
@@ -225,27 +203,12 @@ function conCambios(s) {
   return { ...s, c };
 }
 
-// Flecha de la tarjeta: ¿el precio que se muestra ha subido o bajado en su último cambio?
-function trendHtml(s, k) {
-  const c = s.c && s.c[k];
-  const v = s.p[k];
-  if (!c || v == null || c[0] == null || c[0] === v) return '';
-  const up = v > c[0];
-  const cts = Math.abs(v - c[0]) * 100;
-  const cuando = fmtDate(new Date(c[1] * 1000), { day: 'numeric', month: 'short' }).replace('.', '');
-  const label = `${up ? 'Ha subido' : 'Ha bajado'} ${cts.toFixed(1).replace('.', ',')} cts. desde el ${cuando} (antes ${fmtEurL(c[0])})`;
-  return `<span class="trend ${up ? 'up' : 'down'}" role="img" aria-label="${esc(label)}" title="${esc(label)}">`
-    + '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3v10M3.5 8.5 8 13l4.5-4.5"/></svg></span>';
-}
-
 // En la ficha, el último cambio de cada combustible en texto: «▼ 2,0 cts. el 18 nov»
-function cambioHtml(s, k) {
-  const c = s.c && s.c[k];
-  const v = s.p[k];
-  if (!c || v == null || c[0] == null || c[0] === v) return '';
-  const up = v > c[0];
-  const cuando = fmtDate(new Date(c[1] * 1000), { day: 'numeric', month: 'short' }).replace('.', '');
-  return `<div class="chg ${up ? 'up' : 'down'}">${up ? '▲' : '▼'} ${(Math.abs(v - c[0]) * 100).toFixed(1).replace('.', ',')} cts. el ${esc(cuando)}</div>`;
+function cambioHtml(g, k) {
+  const c = g.ultimoCambio(k);
+  if (!c) return '';
+  const cuando = fmtDate(c.desde, { day: 'numeric', month: 'short' }).replace('.', '');
+  return `<div class="chg ${c.sube ? 'up' : 'down'}">${c.sube ? '▲' : '▼'} ${fmtCts(c.cts)} cts. el ${esc(cuando)}</div>`;
 }
 
 // Junta la copia guardada con lo que haya en directo (el directo manda en su provincia) y repinta
@@ -254,14 +217,14 @@ function update() {
   const liveProvs = new Set(Object.keys(src.live));
   const d = state.data = {
     fuels: src.snap?.fuels || FUEL_LABELS,
-    estaciones: [
+    catalogo: new Catalogo([
       ...(src.snap ? src.snap.estaciones.filter((s) => !liveProvs.has(s.pr)) : []),
       ...Object.values(src.live).flatMap((x) => x.estaciones).map(conCambios),
-    ],
+    ]),
   };
 
   // Combustibles disponibles en Cataluña
-  const present = FUEL_ORDER.filter((k) => d.estaciones.some((s) => s.p[k] != null));
+  const present = d.catalogo.combustibles(FUEL_ORDER);
   if (!present.includes(state.fuel)) state.fuel = present[0];
   renderChips($('#fuelChips'), present.map((k) => [k, d.fuels[k]]), state.fuel, (k) => {
     state.fuel = k; store.set('fuel', k); state.shown = PAGE; render();
@@ -320,16 +283,16 @@ const byName = (a, b) => a.localeCompare(b, 'es');
 
 // Cada desplegable solo ofrece lo que hay dentro del nivel anterior
 function renderZona() {
-  const z = state.zona, est = state.data.estaciones;
-  const provs = [...new Set(est.map((s) => s.pr))].filter((p) => p in PROVINCIAS)
+  const z = state.zona, est = state.data.catalogo.todas();
+  const provs = [...new Set(est.map((g) => g.provincia))].filter((p) => p in PROVINCIAS)
     .sort((a, b) => byName(PROVINCIAS[a], PROVINCIAS[b]));
   if (z.pr && !provs.includes(z.pr)) z.pr = z.co = z.mu = '';
-  const inPr = z.pr ? est.filter((s) => s.pr === z.pr) : est;
-  const coms = [...new Set(inPr.map((s) => comarcaOf(s.m)))]
+  const inPr = z.pr ? est.filter((g) => g.provincia === z.pr) : est;
+  const coms = [...new Set(inPr.map((g) => comarcaOf(g.municipio)))]
     .sort((a, b) => (a === SIN_COMARCA) - (b === SIN_COMARCA) || byName(a, b));
   if (z.co && !coms.includes(z.co)) z.co = z.mu = '';
-  const inCo = z.co ? inPr.filter((s) => comarcaOf(s.m) === z.co) : inPr;
-  const munis = [...new Set(inCo.map((s) => s.m))].sort(byName);
+  const inCo = z.co ? inPr.filter((g) => comarcaOf(g.municipio) === z.co) : inPr;
+  const munis = [...new Set(inCo.map((g) => g.municipio))].sort(byName);
   if (z.mu && !munis.includes(z.mu)) z.mu = '';
   fillSelect($('#prov'), [['', 'Toda Cataluña'], ...provs.map((p) => [p, PROVINCIAS[p]])], z.pr);
   fillSelect($('#comarca'), [['', 'Todas'], ...coms.map((c) => [c, c])], z.co);
@@ -409,14 +372,14 @@ new ResizeObserver(() => {
 function setZona(change) {
   const z = state.zona;
   Object.assign(z, change);
-  const est = state.data.estaciones;
+  const est = state.data.catalogo.todas();
   if ('mu' in change && z.mu) {
     // Al elegir un municipio se colocan también su provincia y su comarca
-    const s = est.find((x) => x.m === z.mu);
-    if (s) { z.pr = s.pr; z.co = comarcaOf(s.m); }
+    const g = est.find((x) => x.municipio === z.mu);
+    if (g) { z.pr = g.provincia; z.co = comarcaOf(g.municipio); }
   } else if ('co' in change && z.co && !z.pr) {
     // Una comarca que está entera en una provincia fija también la provincia
-    const provs = new Set(est.filter((x) => comarcaOf(x.m) === z.co).map((x) => x.pr));
+    const provs = new Set(est.filter((x) => comarcaOf(x.municipio) === z.co).map((x) => x.provincia));
     if (provs.size === 1) z.pr = [...provs][0];
   }
   store.set('zona', { ...z });
@@ -430,128 +393,54 @@ function setZona(change) {
 }
 
 // ---------- Lista ----------
-function filtered(fuel = state.fuel) {
-  const { data, near, pos, radius, q, restricted, soloFavs } = state;
-  const { pr, co, mu } = state.zona;
-  const nq = norm(q);
-  let rows = data.estaciones.filter((s) => s.p[fuel] != null && (restricted || !s.r));
+// Las gasolineras que se ven, según los filtros elegidos (combustible, zona, «Cerca de mí»,
+// favoritas y búsqueda), en el orden elegido. Devuelve una Seleccion.
+function filtroActual(fuel = state.fuel) {
+  const { near, pos, radius, q, restricted, soloFavs, sort, litros, zona } = state;
+  const cerca = !!(near && pos);
+  const criterios = [new VentaRestringida(restricted)];
   // Las favoritas se ven siempre, estén en la zona elegida o no
-  if (soloFavs) rows = rows.filter((s) => esFav(s.id));
-  if (near && pos) {
-    rows = rows.map((s) => ({ ...s, dist: s.lat != null ? haversine(pos, s) : Infinity }));
-    if (radius > 0) rows = rows.filter((s) => s.dist <= radius);
-  } else if (!soloFavs && (pr || co || mu)) {
-    rows = rows.filter((s) => (!pr || s.pr === pr) && (!co || comarcaOf(s.m) === co) && (!mu || s.m === mu));
-  }
-  if (nq) rows = rows.filter((s) => norm(`${s.n} ${s.d} ${s.l} ${s.m}`).includes(nq));
-  const byPrice = (a, b) => a.p[fuel] - b.p[fuel] || (a.dist ?? 0) - (b.dist ?? 0);
-  const cerca = near && pos;
-  if (cerca && state.sort === 'value') {
-    // Lo que compensa: precio + lo que cuesta el desvío de ida y vuelta, repartido entre los litros
-    for (const s of rows) s.ef = precioEfectivo(s.p[fuel], s.dist, state.litros);
-    rows.sort((a, b) => a.ef - b.ef || a.p[fuel] - b.p[fuel]);
-  } else rows.sort(cerca && state.sort === 'dist' ? (a, b) => a.dist - b.dist || a.p[fuel] - b.p[fuel] : byPrice);
-  return rows;
+  if (soloFavs) criterios.push(new SoloFavoritas(favs));
+  if (cerca) criterios.push(new PorRadio(radius));
+  else if (!soloFavs && (zona.pr || zona.co || zona.mu)) criterios.push(new PorZona(zona, comarcaOf));
+  if (q) criterios.push(new PorTexto(q));
+  const orden = !cerca ? new OrdenPorPrecio()
+    : sort === 'value' ? new OrdenPorLoQueCompensa(litros)
+    : sort === 'dist' ? new OrdenPorDistancia() : new OrdenPorPrecio();
+  return new Filtro({ combustible: fuel, criterios, origen: cerca ? pos : null, orden });
 }
+const seleccion = (fuel) => state.data.catalogo.seleccionar(filtroActual(fuel));
+
+// Cada parte de la pantalla es una vista (ver vistas.mjs)
+const vistas = {
+  resumen: new VistaResumen($('#summary')),
+  podio: new VistaPodio($('#podio')),
+  lista: new VistaLista($('#list')),
+  grafico: new VistaGrafico($('#chart'), $('#dTable')),
+};
 
 function render() {
   pintaPestana();
   if (!state.data) return;
-  const rows = filtered();
+  const sel = seleccion();
   const fuel = state.fuel;
-  const prices = rows.map((s) => s.p[fuel]);
-  const min = prices.length ? Math.min(...prices) : null;
-  const avg = prices.length ? prices.reduce((a, b) => a + b, 0) / prices.length : null;
+  const nombre = state.data.fuels[fuel];
 
   const scope = state.soloFavs ? 'en tus favoritas' : state.near && state.pos
     ? (state.sort === 'value' ? 'ordenadas por lo que compensa (precio y desvío)' : state.radius > 0 ? `a menos de ${state.radius} km` : 'por distancia')
     : (state.zona.mu || (state.zona.co && state.zona.co !== SIN_COMARCA ? `en la comarca ${state.zona.co}`
       : scopeProv() ? `en la provincia de ${PROVINCIAS[scopeProv()]}` : 'en Cataluña'));
-  $('#summary').innerHTML = prices.length ? `
-    <div class="stat"><div class="k">Más barata</div><div class="v">${eurL(min)}</div></div>
-    <div class="stat"><div class="k">Media</div><div class="v">${eurL(avg)}</div></div>
-    <div class="stat"><div class="k">Gasolineras</div><div class="v">${rows.length}</div></div>` : '';
-  $('#summary').setAttribute('aria-label', `${state.data.fuels[fuel]} ${scope}`);
-  pintaPodio(rows, fuel, avg);
+  vistas.resumen.pintar({ seleccion: sel, etiqueta: `${nombre} ${scope}` });
+  vistas.podio.pintar({ seleccion: sel, nombreCombustible: nombre, litros: state.litros });
 
-  $('#status').textContent = rows.length ? '' : (state.soloFavs
+  $('#status').textContent = sel.length ? '' : (state.soloFavs
     ? (favs.size ? 'Ninguna de tus favoritas tiene este combustible o coincide con la búsqueda.'
       : 'Aún no tienes favoritas. Abre una gasolinera y toca la estrella «Favorita».')
     : state.near && !state.pos
     ? 'Obteniendo tu ubicación…'
     : 'No hay gasolineras con este combustible para el filtro elegido.');
 
-  const list = $('#list');
-  list.innerHTML = '';
-  const frag = document.createDocumentFragment();
-  rows.slice(0, state.shown).forEach((s) => {
-    const v = s.p[fuel];
-    const dc = (v - avg) * 100; // céntimos
-    const li = document.createElement('li');
-    const deltaTxt = rows.length > 1 && Math.abs(dc) >= 0.05
-      ? `<div class="delta ${dc < 0 ? 'below' : 'above'}">${dc < 0 ? '−' : '+'}${Math.abs(dc).toFixed(1).replace('.', ',')} cts. vs. media</div>` : '';
-    const badges = [
-      v === min && rows.length > 1 ? '<span class="badge">Más barata</span>' : '',
-      s.r ? '<span class="badge neutral">Restringida</span>' : '',
-    ].join('');
-    li.innerHTML = `
-      <button class="card" type="button" data-id="${esc(s.id)}">
-        <span class="name">${esFav(s.id) ? `<span class="fav-mark" role="img" aria-label="Favorita">${STAR}</span>` : ''}${esc(s.n)} ${badges}</span>
-        <span class="price">${trendHtml(s, fuel)}<span class="v">${fmtPrice(v)}</span> <span class="u">€/L</span>${deltaTxt}</span>
-        <span class="addr">${esc(s.d)}</span>
-        <span class="meta">${esc(s.l || s.m)}${s.dist != null && isFinite(s.dist) ? ' · ' + fmtKm(s.dist) : ''}${s.h ? ' · ' + esc(s.h) : ''}</span>
-      </button>`;
-    frag.appendChild(li);
-  });
-  list.appendChild(frag);
-  if (rows.length > state.shown) {
-    const li = document.createElement('li');
-    li.innerHTML = `<button class="btn more" type="button">Ver más (${rows.length - state.shown})</button>`;
-    li.querySelector('button').addEventListener('click', () => { state.shown += PAGE; render(); });
-    list.appendChild(li);
-  }
-}
-
-// ---------- Podio: la más barata (o la que más compensa) y las dos siguientes ----------
-// Usa las mismas gasolineras que la lista: combustible, zona, «Cerca de mí», favoritas y búsqueda.
-const MEDALLAS = [['🥇', 'Primera'], ['🥈', 'Segunda'], ['🥉', 'Tercera']];
-function podioDe(rows, fuel) {
-  if (state.near && state.pos && state.sort === 'value') return { compensa: true, top: rows.slice(0, 3) };
-  return { compensa: false, top: [...rows].sort((a, b) => a.p[fuel] - b.p[fuel] || (a.dist ?? 0) - (b.dist ?? 0)).slice(0, 3) };
-}
-function pintaPodio(rows, fuel, avg) {
-  const box = $('#podio');
-  if (!rows.length) { box.hidden = true; box.innerHTML = ''; return; }
-  const { compensa, top } = podioDe(rows, fuel);
-  const [g1, ...resto] = top;
-  const v = g1.p[fuel];
-  const dc = (avg - v) * 100;
-  const e = rows.length > 1 ? ahorro(v, avg, state.litros) : null;
-  const euros = (x) => x.toFixed(2).replace('.', ',') + ' €';
-  const lejos = g1.dist != null && isFinite(g1.dist) ? ` · ${fmtKm(g1.dist)}` : '';
-  const bajo = rows.length > 1 && dc >= 0.05
-    ? `${dc.toFixed(1).replace('.', ',')} cts. por debajo de la media${e != null && e >= 0.01 ? ` · llenar ${state.litros} L ahorra ${euros(e)}` : ''}`
-    : rows.length > 1 && dc <= -0.05 ? `${Math.abs(dc).toFixed(1).replace('.', ',')} cts. por encima de la media, pero compensa por la distancia` : '';
-  const titulo = compensa ? 'La que más compensa' : 'La más barata ahora';
-  box.hidden = false;
-  box.setAttribute('aria-label', `${titulo}: ${state.data.fuels[fuel]}`);
-  box.innerHTML = `
-    <div class="hero">
-      <button class="hero-main" type="button" data-id="${esc(g1.id)}">
-        <span class="hero-lbl"><span aria-hidden="true">🥇</span> ${titulo}</span>
-        <span class="hero-name">${esc(g1.n)}</span>
-        <span class="hero-addr">${esc(g1.d)} · ${esc(g1.l || g1.m)}${lejos}</span>
-        <span class="hero-price"><span class="v">${fmtPrice(v)}</span> <span class="u">€/L</span></span>
-        ${bajo ? `<span class="hero-delta">${bajo}</span>` : ''}
-      </button>
-      <a class="btn primary hero-go" href="${esc(mapsUrl(g1))}" target="_blank" rel="noopener">Cómo llegar</a>
-    </div>
-    ${resto.length ? `<div class="duo">${resto.map((s, i) => `
-      <button class="mini" type="button" data-id="${esc(s.id)}">
-        <span class="mini-name"><span role="img" aria-label="${MEDALLAS[i + 1][1]}">${MEDALLAS[i + 1][0]}</span> ${esc(s.n)}</span>
-        <span class="mini-price"><span class="v">${fmtPrice(s.p[fuel])}</span> <span class="u">€/L</span></span>
-        <span class="mini-meta">${esc(s.l || s.m)}${s.dist != null && isFinite(s.dist) ? ' · ' + fmtKm(s.dist) : ''}</span>
-      </button>`).join('')}</div>` : ''}`;
+  vistas.lista.pintar({ seleccion: sel, mostradas: state.shown, esFav, alVerMas: () => { state.shown += PAGE; render(); } });
 }
 
 // ---------- Cerca de mí ----------
@@ -591,24 +480,18 @@ function locate() {
 let avgCache = null;
 const detail = { st: null, hist: null, fuel: null, days: 30 };
 
-// Sin coordenadas (alguna estación llega sin ubicar), se busca por la dirección
-function mapsUrl(s) {
-  const dest = s.lat != null ? `${s.lat},${s.lon}` : encodeURIComponent(`${s.d}, ${s.cp} ${s.l || s.m}`);
-  return `https://www.google.com/maps/dir/?api=1&destination=${dest}`;
-}
-
 async function openDetail(id) {
-  const s = state.data.estaciones.find((x) => x.id === id);
-  if (!s) return;
-  detail.st = s;
+  const g = state.data.catalogo.buscar(id);
+  if (!g) return;
+  detail.st = g;
   detail.hist = null;
-  $('#dTitle').textContent = s.n;
-  $('#dAddr').textContent = `${s.d} · ${s.cp} ${s.l || s.m}`;
-  $('#dHours').textContent = s.h ? 'Horario: ' + s.h + (s.r ? ' · Venta restringida' : '') : '';
-  $('#dMaps').href = mapsUrl(s);
-  const fuels = FUEL_ORDER.filter((k) => s.p[k] != null);
+  $('#dTitle').textContent = g.nombre;
+  $('#dAddr').textContent = `${g.direccion} · ${g.cp} ${g.lugar}`;
+  $('#dHours').textContent = g.horario ? 'Horario: ' + g.horario + (g.restringida ? ' · Venta restringida' : '') : '';
+  $('#dMaps').href = g.urlMapa();
+  const fuels = g.combustibles(FUEL_ORDER);
   $('#dPrices').innerHTML = fuels.map((k) =>
-    `<div class="stat" data-k="${esc(k)}"><div class="k">${esc(state.data.fuels[k])}</div><div class="v">${eurL(s.p[k])}</div>${cambioHtml(s, k)}</div>`).join('');
+    `<div class="stat" data-k="${esc(k)}"><div class="k">${esc(state.data.fuels[k])}</div><div class="v">${eurL(g.precio(k))}</div>${cambioHtml(g, k)}</div>`).join('');
   pintaFav();
   detail.fuel = fuels.includes(state.fuel) ? state.fuel : fuels[0];
   renderChips($('#dFuelChips'), fuels.map((k) => [k, state.data.fuels[k]]), detail.fuel, (k) => { detail.fuel = k; pintaAhorro(); drawChart(); });
@@ -622,7 +505,7 @@ async function openDetail(id) {
       fetch(`data/h/${encodeURIComponent(id)}.json`, { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : {})),
       avgCache || fetch('data/avg.json', { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : {})).then(normAvg),
     ]);
-    if (detail.st !== s) return;
+    if (detail.st !== g) return;
     avgCache = a;
     detail.hist = h;
   } catch {
@@ -634,19 +517,18 @@ async function openDetail(id) {
 // «Cuánto me ahorro»: llenar aquí frente a la media de las gasolineras de la lista (misma zona o radio)
 function pintaAhorro() {
   const box = $('#dAhorro');
-  const s = detail.st, k = detail.fuel;
-  const precios = filtered(k).map((x) => x.p[k]);
-  const media = precios.length > 1 ? precios.reduce((a, b) => a + b, 0) / precios.length : null;
-  const e = ahorro(s?.p[k], media, state.litros);
-  const desvio = state.pos && s?.lat != null ? haversine(state.pos, s) : null;
+  const g = detail.st, k = detail.fuel;
+  const sel = seleccion(k);
+  const media = sel.length > 1 ? sel.media : null;
+  const e = ahorro(g?.precio(k), media, state.litros);
+  const desvio = state.pos && g?.tieneUbicacion ? g.distanciaA(state.pos) : null;
   if (e == null) { box.hidden = true; return; }
   box.hidden = false;
-  const euros = (v) => Math.abs(v).toFixed(2).replace('.', ',') + ' €';
-  const resultado = Math.abs(e) < 0.01 ? 'pagas lo mismo que' : e > 0 ? `ahorras <b class="good">${euros(e)}</b> frente a` : `pagas <b class="bad">${euros(e)}</b> más que`;
+  const resultado = Math.abs(e) < 0.01 ? 'pagas lo mismo que' : e > 0 ? `ahorras <b class="good">${fmtEuros(e)}</b> frente a` : `pagas <b class="bad">${fmtEuros(e)}</b> más que`;
   const opciones = [30, 40, 50, 60, 70].map((l) => `<option value="${l}"${l === state.litros ? ' selected' : ''}>${l} L</option>`).join('');
   box.innerHTML = `<label class="litros"><span class="sr-only">Litros que echas</span><select id="dLitros">${opciones}</select></label>
     <p>Llenando ${esc(String(state.litros))} L de ${esc(state.data.fuels[k])} aquí ${resultado} la media de la lista (${fmtEurL(media)}).${
-      desvio != null ? ` Ir hasta aquí (${fmtKm(desvio)}) cuesta unos ${euros(costeDesvio(s.p[k], desvio))} de ida y vuelta.` : ''}</p>`;
+      desvio != null ? ` Ir hasta aquí (${fmtKm(desvio)}) cuesta unos ${fmtEuros(costeDesvio(g.precio(k), desvio))} de ida y vuelta.` : ''}</p>`;
   $('#dLitros').addEventListener('change', (ev) => { state.litros = +ev.target.value; store.set('litros', state.litros); pintaAhorro(); render(); });
 }
 
@@ -659,7 +541,7 @@ function pintaDia(serie) {
   const r = mejorDia(serie);
   if (!r) { el.hidden = true; return; }
   el.hidden = false;
-  const cts = (r.diferencia * 100).toFixed(1).replace('.', ',');
+  const cts = fmtCts(r.diferencia * 100);
   el.textContent = r.diferencia < 0.001
     ? 'Su precio no suele cambiar según el día de la semana (últimos 6 meses).'
     : `Suele estar más barata los ${plural(DIAS[r.mejor])}: ${cts} cts./L menos que los ${plural(DIAS[r.peor])} (media de los últimos 6 meses).`;
@@ -673,212 +555,13 @@ function pintaFav() {
   b.title = on ? 'Toca para quitarla de favoritas' : 'Guardar esta gasolinera en favoritas';
 }
 
-// avg.json guarda una media por provincia: { '17': { g95: [...] } }. El formato antiguo (solo Girona) era { g95: [...] }.
-function normAvg(a) {
-  return Object.keys(a).some((k) => k in FUEL_LABELS) ? { 17: a } : a;
-}
-
-// Valor de una serie escalonada en el instante t
-function stepAt(series, t) {
-  let v = null;
-  for (const [ts, val] of series) { if (ts <= t) v = val; else break; }
-  return v;
-}
-
-// Quita los huecos (null) que van seguidos de otro precio: son días en que el Ministerio no
-// publicó ese combustible para la gasolinera, no que dejara de venderse. Así la línea no se
-// parte y se mantiene el último precio conocido. Si el último dato es null, se respeta.
-function puentear(series) {
-  if (!series || !series.length) return [];
-  const out = [];
-  let ultimoConPrecio = -1;
-  for (let i = series.length - 1; i >= 0; i--) if (series[i][1] != null) { ultimoConPrecio = i; break; }
-  series.forEach((p, i) => { if (p[1] != null || i > ultimoConPrecio) out.push(p); });
-  return out;
-}
-
-// Recorta una serie escalonada a [t0, t1] y la convierte en puntos de escalón
-function clip(series, t0, t1) {
-  if (!series || !series.length) return [];
-  const pts = [];
-  const start = stepAt(series, t0);
-  if (start != null) pts.push([t0, start]);
-  for (const [ts, v] of series) if (ts > t0 && ts <= t1) pts.push([ts, v]);
-  if (pts.length) pts.push([t1, pts[pts.length - 1][1]]);
-  return pts;
-}
-
-function niceStep(range) {
-  const steps = [0.005, 0.01, 0.02, 0.025, 0.05, 0.1, 0.2, 0.5];
-  return steps.find((s) => range / s <= 5) || 1;
-}
-
 function drawChart() {
-  const box = $('#chart');
-  const table = $('#dTable');
   if (!detail.hist) return;
-  const k = detail.fuel;
-  const nowTs = Math.floor(Date.now() / 1000);
-  const full = (detail.hist[k] || []).slice();
-  // Si el precio en directo es más nuevo que el último guardado, se añade al final
-  const cur = detail.st.p[k];
-  if (cur != null && (!full.length || full[full.length - 1][1] !== cur)) {
-    full.push([Math.max(nowTs - 60, full.length ? full[full.length - 1][0] + 1 : 0), cur]);
-  }
-  const firstTs = full.length ? full[0][0] : nowTs;
-  const t1 = nowTs;
-  // El eje abarca siempre el periodo elegido, aunque los datos empiecen más tarde
-  const t0 = detail.days ? t1 - detail.days * 86400 : firstTs;
-
-  // Tabla (cambios de precio del periodo elegido, más reciente primero; incluye el precio con el que empieza)
-  let from = 0;
-  while (from + 1 < full.length && full[from + 1][0] <= t0) from++;
-  table.innerHTML = '<tr><th>Fecha</th><th>Precio</th></tr>' + full.slice(from).reverse().map(([ts, v]) =>
-    `<tr><td>${fmtDate(new Date(ts * 1000), { dateStyle: 'short', timeStyle: 'short' })}</td><td>${v == null ? 'No disponible' : fmtEurL(v)}</td></tr>`).join('');
-
-  const st = clip(puentear(full), t0, t1);
-  const ref = clip(puentear((avgCache && avgCache[detail.st.pr] && avgCache[detail.st.pr][k]) || []), t0, t1);
-  const since = fmtDate(new Date(firstTs * 1000), { day: 'numeric', month: 'long', year: 'numeric' });
-
-  pintaDia(puentear(full));
-  if (!st.length) { box.innerHTML = '<div class="empty-chart">Aún no hay histórico para este combustible.</div>'; return; }
-
-  const W = Math.max(280, box.clientWidth || 320), H = 220;
-  const m = { l: 44, r: 12, t: 10, b: 26 };
-  const iw = W - m.l - m.r, ih = H - m.t - m.b;
-  const vals = [...st, ...ref].map((p) => p[1]).filter((v) => v != null);
-  let lo = Math.min(...vals), hi = Math.max(...vals);
-  if (hi - lo < 0.02) { const c = (hi + lo) / 2; lo = c - 0.01; hi = c + 0.01; }
-  const step = niceStep(hi - lo);
-  lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
-  const span = Math.max(1, t1 - t0);
-  const x = (t) => m.l + ((t - t0) / span) * iw;
-  const y = (v) => m.t + (1 - (v - lo) / (hi - lo)) * ih;
-
-  const path = (pts) => {
-    let d = '', prev = null;
-    for (const [t, v] of pts) {
-      if (v == null) { prev = null; continue; }
-      if (prev == null) d += `M${x(t).toFixed(1)},${y(v).toFixed(1)}`;
-      else d += `H${x(t).toFixed(1)}V${y(v).toFixed(1)}`;
-      prev = v;
-    }
-    return d;
-  };
-
-  let grid = '';
-  for (let v = lo; v <= hi + 1e-9; v += step) {
-    grid += `<line class="gridline" x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}"/>`;
-    grid += `<text class="axis-label" x="${m.l - 6}" y="${y(v) + 4}" text-anchor="end">${v.toFixed(step < 0.01 ? 3 : 2).replace('.', ',')}</text>`;
-  }
-  // Eje de tiempo: rayas verticales y etiquetas centradas en cada tramo, igual en todos los periodos.
-  // 1 año: rayas y etiquetas por mes. 90 días: rayas por semana y etiquetas por mes.
-  // 30 días: rayas y etiquetas por semana. 7 días: rayas por día y etiqueta «lun 17».
-  const DAY = 86400;
-  const ymd = (t) => fmtDate(new Date(t * 1000), { year: 'numeric', month: 'numeric', day: 'numeric' }).split('/').map(Number);
-  // Medianoche de Madrid de un día dado (corrige el horario de verano)
-  const midnight = (yy, mm, dd) => {
-    let g = Date.UTC(yy, mm - 1, dd) / 1000 - 3600;
-    if (+fmtDate(new Date(g * 1000), { hour: 'numeric', hourCycle: 'h23' }) !== 0) g -= 3600;
-    return g;
-  };
-  const dayStart = (t) => { const [d, mo, yr] = ymd(t); return midnight(yr, mo, d); };
-  const addDays = (t, n) => dayStart(t + n * DAY + 12 * 3600);
-  const monthStarts = () => {
-    const out = []; let [, mo, yr] = ymd(t0);
-    for (let a = midnight(yr, mo, 1); a < t1;) {
-      out.push(a);
-      if (mo === 12) { mo = 1; yr++; } else mo++;
-      a = midnight(yr, mo, 1);
-    }
-    return out;
-  };
-  const weekStarts = () => {
-    // Semanas de lunes a domingo
-    const wd = (new Date(t0 * 1000).toLocaleString('en-GB', { timeZone: TZ, weekday: 'short' }));
-    const back = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(wd);
-    const out = [];
-    for (let a = addDays(dayStart(t0), -back); a < t1; a = addDays(a, 7)) out.push(a);
-    return out;
-  };
-  const dayStarts = () => { const out = []; for (let a = dayStart(t0); a < t1; a = addDays(a, 1)) out.push(a); return out; };
-  const rayas = (starts) => {
-    for (const a of starts) if (a > t0) grid += `<line class="gridline" x1="${x(a)}" x2="${x(a)}" y1="${m.t}" y2="${H - m.b}"/>`;
-  };
-  // Cada tramo se rotula en su centro. El tramo en curso, si va por la mitad o menos, se alinea
-  // al borde derecho para no pisar al anterior; un tramo muy corto no se rotula.
-  const etiquetas = (starts, fullSecs, label) => {
-    const fullW = (fullSecs / span) * iw;
-    starts.forEach((a, i) => {
-      const b = i + 1 < starts.length ? starts[i + 1] : a + fullSecs;
-      const s0 = Math.max(a, t0), s1 = Math.min(b, t1);
-      const w = x(s1) - x(s0), last = b >= t1;
-      if (w < fullW * (last ? 0.4 : 0.5)) return;
-      const atEnd = last && w < fullW * 0.75;
-      grid += `<text class="axis-label month" x="${atEnd ? W - 1 : (x(s0) + x(s1)) / 2}" y="${H - 6}" text-anchor="${atEnd ? 'end' : 'middle'}">${label(a, fullW)}</text>`;
-    });
-  };
-  const mes = (a, fullW) => {
-    const l = fmtDate(new Date((a + 15 * DAY) * 1000), { month: 'short' }).replace('.', '').slice(0, 3);
-    return fullW >= 19 ? l : l.charAt(0).toUpperCase();
-  };
-  if (span > 120 * DAY) {
-    const ms = monthStarts(); rayas(ms); etiquetas(ms, 30.4 * DAY, mes);
-  } else if (span > 45 * DAY) {
-    rayas(weekStarts()); etiquetas(monthStarts(), 30.4 * DAY, mes);
-  } else if (span > 10 * DAY) {
-    const ws = weekStarts(); rayas(ws);
-    etiquetas(ws, 7 * DAY, (a) => fmtDate(new Date(a * 1000), { day: 'numeric', month: 'short' }).replace('.', ''));
-  } else {
-    const ds = dayStarts(); rayas(ds);
-    etiquetas(ds, DAY, (a, fullW) => {
-      const wd = fmtDate(new Date((a + 12 * 3600) * 1000), { weekday: 'short' }).replace('.', '');
-      const d = fmtDate(new Date((a + 12 * 3600) * 1000), { day: 'numeric' });
-      // Si no cabe «lun 17», la inicial (X para el miércoles, como en los calendarios)
-      return fullW >= 38 ? `${wd} ${d}` : `${wd === 'mié' ? 'X' : wd.charAt(0).toUpperCase()} ${d}`;
-    });
-  }
-
-  const hasRef = ref.length > 0;
-  const lastV = st[st.length - 1][1];
-  box.innerHTML = `
-    <div class="chart-head">${hasRef ? `<div class="legend"><span><i></i>Esta gasolinera</span><span><i class="ref"></i>Media provincia</span></div>` : ''}</div>
-    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Evolución del precio de ${esc(state.data.fuels[k])}">
-      ${grid}
-      ${hasRef ? `<path class="line ref" d="${path(ref)}"/>` : ''}
-      <path class="line" d="${path(st)}"/>
-      ${lastV != null ? `<circle class="dot" cx="${x(t1)}" cy="${y(lastV)}" r="4"/>` : ''}
-      <line class="cross" y1="${m.t}" y2="${m.t + ih}" visibility="hidden"/>
-      <circle class="dot hover" r="5" visibility="hidden"/>
-      <rect x="${m.l}" y="0" width="${iw}" height="${H}" fill="transparent"/>
-    </svg>
-    <div class="tip" hidden></div>
-    ${full.length <= 1 ? `<p class="small muted">El histórico se acumula desde el ${since}; el gráfico irá mostrando los cambios de precio.</p>` : ''}`;
-
-  const svg = box.querySelector('svg');
-  const cross = svg.querySelector('.cross');
-  const hdot = svg.querySelector('.dot.hover');
-  const tip = box.querySelector('.tip');
-  const move = (ev) => {
-    const r = svg.getBoundingClientRect();
-    const px = ((ev.clientX - r.left) / r.width) * W;
-    const t = Math.min(t1, Math.max(t0, t0 + ((px - m.l) / iw) * span));
-    const v = stepAt(st, t);
-    const a = hasRef ? stepAt(ref, t) : null;
-    cross.setAttribute('x1', x(t)); cross.setAttribute('x2', x(t)); cross.setAttribute('visibility', 'visible');
-    if (v != null) { hdot.setAttribute('cx', x(t)); hdot.setAttribute('cy', y(v)); hdot.setAttribute('visibility', 'visible'); }
-    tip.hidden = false;
-    // Globo en una sola línea, en la franja de encima del gráfico, para no tapar nunca las líneas
-    tip.innerHTML = `${fmtDate(new Date(t * 1000), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
-      · <b>${v == null ? '—' : fmtEurL(v)}</b>${a != null ? ` · <span class="muted">Media ${fmtEurL(a)}</span>` : ''}`;
-    const sx = (x(t) / W) * r.width;
-    const tw = tip.offsetWidth;
-    tip.style.left = Math.max(0, Math.min(r.width - tw, sx - tw / 2)) + 'px';
-  };
-  const leave = () => { cross.setAttribute('visibility', 'hidden'); hdot.setAttribute('visibility', 'hidden'); tip.hidden = true; };
-  svg.addEventListener('pointermove', move);
-  svg.addEventListener('pointerdown', move);
-  svg.addEventListener('pointerleave', leave);
+  const serie = vistas.grafico.pintar({
+    historico: detail.hist, gasolinera: detail.st, combustible: detail.fuel, dias: detail.days,
+    medias: avgCache, nombreCombustible: state.data.fuels[detail.fuel],
+  });
+  pintaDia(serie);
 }
 
 // ---------- Eventos ----------
@@ -910,8 +593,8 @@ let qTimer;
 $('#q').addEventListener('input', (e) => { clearTimeout(qTimer); qTimer = setTimeout(() => { state.q = e.target.value; state.shown = PAGE; render(); }, 150); });
 $('#showRestricted').checked = state.restricted;
 $('#showRestricted').addEventListener('change', (e) => { state.restricted = e.target.checked; store.set('restricted', state.restricted); render(); });
-$('#list').addEventListener('click', (e) => { const c = e.target.closest('.card'); if (c) openDetail(c.dataset.id); });
-$('#podio').addEventListener('click', (e) => { const c = e.target.closest('button[data-id]'); if (c) openDetail(c.dataset.id); });
+vistas.lista.alElegir(openDetail, '.card');
+vistas.podio.alElegir(openDetail);
 $('#dClose').addEventListener('click', () => $('#detail').close());
 $('#detail').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 $('#dRange').addEventListener('click', (e) => {

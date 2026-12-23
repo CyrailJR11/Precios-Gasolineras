@@ -14,45 +14,18 @@ import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { API_CCAA, CCAA, FUELS, FUEL_LABELS, transform, parseFechaMinisterio, isValidResponse } from '../docs/transform.mjs';
-import { fetchRespaldo, RESPALDO_ATRIBUCION, RESPALDO_NOMBRE, RESPALDO_WEB } from './respaldo.mjs';
+import { API_CCAA, CCAA, FUELS, FUEL_LABELS, parseFechaMinisterio } from '../docs/transform.mjs';
+import { RESPALDO_ATRIBUCION, RESPALDO_NOMBRE, RESPALDO_WEB } from './respaldo.mjs';
+import {
+  CadenaOficial, FuenteMinisterio, FuentePreciosGasolina, FuentePuenteCloudflare, isMinisterioCaido,
+} from './fuentes.mjs';
+
+// Siguen exportándose desde aquí para quien ya los usa
+export { fetchWithRetry, isMinisterioCaido } from './fuentes.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const AVG_KEEP_DAYS = 400;
 export const AVG_MIN_STATIONS = 3;
-
-export async function fetchWithRetry(url, { tries = 4, fetchImpl = fetch, delayMs = 5000, timeoutMs = 60_000, log = console, headers = {} } = {}) {
-  let lastErr;
-  for (let i = 0; i < tries; i++) {
-    try {
-      const res = await fetchImpl(url, {
-        headers: { Accept: 'application/json', 'User-Agent': 'precios-carburantes-cataluna/1.0', ...headers },
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
-      const json = await res.json();
-      if (!isValidResponse(json)) throw new Error('Respuesta sin estaciones');
-      return json;
-    } catch (e) {
-      lastErr = e;
-      log.warn(`Intento ${i + 1} fallido: ${e.message}`);
-      if (i < tries - 1) await new Promise((r) => setTimeout(r, delayMs * (i + 1)));
-    }
-  }
-  throw lastErr;
-}
-
-/**
- * ¿El error indica que el Ministerio está caído (y no que algo haya cambiado o esté mal)?
- * Cuenta como caída: errores 5xx del servidor, tiempo de espera agotado o fallo de red.
- * No cuenta: errores 4xx, JSON inválido o respuesta sin estaciones (podría ser un cambio de formato).
- */
-export function isMinisterioCaido(err) {
-  if (!err) return false;
-  if (typeof err.status === 'number') return err.status >= 500 && err.status <= 599;
-  if (err.name === 'TimeoutError' || err.name === 'AbortError') return true;
-  return err instanceof TypeError && /fetch failed/i.test(err.message);
-}
 
 /**
  * Lee el histórico de una gasolinera. Si el fichero existe pero no se puede leer, lanza un error
@@ -207,40 +180,31 @@ export async function run({
   log = console,
 } = {}) {
   const latestPath = join(dataDir, 'latest.json');
+  // Fuentes oficiales, en orden: el Ministerio directo y, si está configurado, el puente de Cloudflare.
+  // Con el puente no hace falta insistir tanto directamente.
+  const oficiales = new CadenaOficial([
+    new FuenteMinisterio({ ccaa, apiUrl, fetchImpl, log, retry, triesPorDefecto: proxy ? 2 : undefined }),
+    ...(proxy ? [new FuentePuenteCloudflare({ proxy, ccaa, fetchImpl, log, retry })] : []),
+  ], { log });
+  const respaldoFuente = new FuentePreciosGasolina({ fetchImpl, log, opciones: respaldo });
   let raw, stations, origen, fechaDatos, errMinisterio, via;
   try {
-    try {
-      // Con el puente configurado no hace falta insistir tanto directamente
-      raw = await fetchWithRetry(apiUrl, { fetchImpl, log, ...(proxy ? { tries: 2 } : {}), ...retry });
-      via = 'directo';
-    } catch (e) {
-      if (!proxy || !isMinisterioCaido(e)) throw e;
-      log.warn(`No se llega al Ministerio directamente (${e.message}): se prueba a través del Worker de Cloudflare.`);
-      try {
-        raw = await fetchWithRetry(`${proxy.url}/ministerio/FiltroCCAA/${ccaa}`, {
-          fetchImpl, log, ...retry, tries: Math.min(retry.tries ?? 3, 3), headers: { Authorization: `Bearer ${proxy.token}` },
-        });
-        via = 'cloudflare';
-      } catch (e2) {
-        log.warn(`El Worker de Cloudflare tampoco llega al Ministerio (${e2.message}).`);
-        throw e;
-      }
-    }
-    stations = transform(raw);
+    let fuente;
+    ({ fuente, raw, estaciones: stations, fechaDatos } = await oficiales.obtener({ now }));
+    via = fuente.via;
     origen = 'ministerio';
-    fechaDatos = now.toISOString();
     if (via === 'cloudflare') log.log('Precios oficiales del Ministerio recibidos a través del Worker de Cloudflare.');
   } catch (e) {
     // Solo se recurre al respaldo si el Ministerio está caído; si ha cambiado algo (4xx, otro
     // formato...) se falla para que llegue el aviso y se revise.
     if (!isMinisterioCaido(e)) throw e;
     errMinisterio = e;
-    log.warn(`El Ministerio no responde (${e.message}): se usan los precios de ${RESPALDO_NOMBRE}.`);
+    log.warn(`El Ministerio no responde (${e.message}): se usan los precios de ${respaldoFuente.nombre}.`);
     const prev = await readJson(latestPath, null);
     const previas = new Map((prev?.estaciones || []).map((s) => [String(s.id), s]));
     let nuevas;
     try {
-      ({ estaciones: nuevas, fechaDatos } = await fetchRespaldo({ previas, fetchImpl, log, ...respaldo }));
+      ({ estaciones: nuevas, fechaDatos } = await respaldoFuente.obtener({ previas }));
     } catch (e2) {
       log.warn(`El respaldo tampoco está disponible: ${e2.message}`);
       throw e; // se queda la última copia; el CLI lo trata como caída del Ministerio
