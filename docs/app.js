@@ -472,6 +472,7 @@ function render() {
     <div class="stat"><div class="k">Media</div><div class="v">${eurL(avg)}</div></div>
     <div class="stat"><div class="k">Gasolineras</div><div class="v">${rows.length}</div></div>` : '';
   $('#summary').setAttribute('aria-label', `${state.data.fuels[fuel]} ${scope}`);
+  pintaPodio(rows, fuel, avg);
 
   $('#status').textContent = rows.length ? '' : (state.soloFavs
     ? (favs.size ? 'Ninguna de tus favoritas tiene este combustible o coincide con la búsqueda.'
@@ -511,6 +512,48 @@ function render() {
   }
 }
 
+// ---------- Podio: la más barata (o la que más compensa) y las dos siguientes ----------
+// Usa las mismas gasolineras que la lista: combustible, zona, «Cerca de mí», favoritas y búsqueda.
+const MEDALLAS = [['🥇', 'Primera'], ['🥈', 'Segunda'], ['🥉', 'Tercera']];
+function podioDe(rows, fuel) {
+  if (state.near && state.pos && state.sort === 'value') return { compensa: true, top: rows.slice(0, 3) };
+  return { compensa: false, top: [...rows].sort((a, b) => a.p[fuel] - b.p[fuel] || (a.dist ?? 0) - (b.dist ?? 0)).slice(0, 3) };
+}
+function pintaPodio(rows, fuel, avg) {
+  const box = $('#podio');
+  if (!rows.length) { box.hidden = true; box.innerHTML = ''; return; }
+  const { compensa, top } = podioDe(rows, fuel);
+  const [g1, ...resto] = top;
+  const v = g1.p[fuel];
+  const dc = (avg - v) * 100;
+  const e = rows.length > 1 ? ahorro(v, avg, state.litros) : null;
+  const euros = (x) => x.toFixed(2).replace('.', ',') + ' €';
+  const lejos = g1.dist != null && isFinite(g1.dist) ? ` · ${fmtKm(g1.dist)}` : '';
+  const bajo = rows.length > 1 && dc >= 0.05
+    ? `${dc.toFixed(1).replace('.', ',')} cts. por debajo de la media${e != null && e >= 0.01 ? ` · llenar ${state.litros} L ahorra ${euros(e)}` : ''}`
+    : rows.length > 1 && dc <= -0.05 ? `${Math.abs(dc).toFixed(1).replace('.', ',')} cts. por encima de la media, pero compensa por la distancia` : '';
+  const titulo = compensa ? 'La que más compensa' : 'La más barata ahora';
+  box.hidden = false;
+  box.setAttribute('aria-label', `${titulo}: ${state.data.fuels[fuel]}`);
+  box.innerHTML = `
+    <div class="hero">
+      <button class="hero-main" type="button" data-id="${esc(g1.id)}">
+        <span class="hero-lbl"><span aria-hidden="true">🥇</span> ${titulo}</span>
+        <span class="hero-name">${esc(g1.n)}</span>
+        <span class="hero-addr">${esc(g1.d)} · ${esc(g1.l || g1.m)}${lejos}</span>
+        <span class="hero-price"><span class="v">${fmtPrice(v)}</span> <span class="u">€/L</span></span>
+        ${bajo ? `<span class="hero-delta">${bajo}</span>` : ''}
+      </button>
+      <a class="btn primary hero-go" href="${esc(mapsUrl(g1))}" target="_blank" rel="noopener">Cómo llegar</a>
+    </div>
+    ${resto.length ? `<div class="duo">${resto.map((s, i) => `
+      <button class="mini" type="button" data-id="${esc(s.id)}">
+        <span class="mini-name"><span role="img" aria-label="${MEDALLAS[i + 1][1]}">${MEDALLAS[i + 1][0]}</span> ${esc(s.n)}</span>
+        <span class="mini-price"><span class="v">${fmtPrice(s.p[fuel])}</span> <span class="u">€/L</span></span>
+        <span class="mini-meta">${esc(s.l || s.m)}${s.dist != null && isFinite(s.dist) ? ' · ' + fmtKm(s.dist) : ''}</span>
+      </button>`).join('')}</div>` : ''}`;
+}
+
 // ---------- Cerca de mí ----------
 function toggleNear() {
   state.near = !state.near;
@@ -548,6 +591,12 @@ function locate() {
 let avgCache = null;
 const detail = { st: null, hist: null, fuel: null, days: 30 };
 
+// Sin coordenadas (alguna estación llega sin ubicar), se busca por la dirección
+function mapsUrl(s) {
+  const dest = s.lat != null ? `${s.lat},${s.lon}` : encodeURIComponent(`${s.d}, ${s.cp} ${s.l || s.m}`);
+  return `https://www.google.com/maps/dir/?api=1&destination=${dest}`;
+}
+
 async function openDetail(id) {
   const s = state.data.estaciones.find((x) => x.id === id);
   if (!s) return;
@@ -556,9 +605,7 @@ async function openDetail(id) {
   $('#dTitle').textContent = s.n;
   $('#dAddr').textContent = `${s.d} · ${s.cp} ${s.l || s.m}`;
   $('#dHours').textContent = s.h ? 'Horario: ' + s.h + (s.r ? ' · Venta restringida' : '') : '';
-  // Sin coordenadas (alguna estación llega sin ubicar), se busca por la dirección
-  const dest = s.lat != null ? `${s.lat},${s.lon}` : encodeURIComponent(`${s.d}, ${s.cp} ${s.l || s.m}`);
-  $('#dMaps').href = `https://www.google.com/maps/dir/?api=1&destination=${dest}`;
+  $('#dMaps').href = mapsUrl(s);
   const fuels = FUEL_ORDER.filter((k) => s.p[k] != null);
   $('#dPrices').innerHTML = fuels.map((k) =>
     `<div class="stat" data-k="${esc(k)}"><div class="k">${esc(state.data.fuels[k])}</div><div class="v">${eurL(s.p[k])}</div>${cambioHtml(s, k)}</div>`).join('');
@@ -600,7 +647,7 @@ function pintaAhorro() {
   box.innerHTML = `<label class="litros"><span class="sr-only">Litros que echas</span><select id="dLitros">${opciones}</select></label>
     <p>Llenando ${esc(String(state.litros))} L de ${esc(state.data.fuels[k])} aquí ${resultado} la media de la lista (${fmtEurL(media)}).${
       desvio != null ? ` Ir hasta aquí (${fmtKm(desvio)}) cuesta unos ${euros(costeDesvio(s.p[k], desvio))} de ida y vuelta.` : ''}</p>`;
-  $('#dLitros').addEventListener('change', (ev) => { state.litros = +ev.target.value; store.set('litros', state.litros); pintaAhorro(); if (state.sort === 'value') render(); });
+  $('#dLitros').addEventListener('change', (ev) => { state.litros = +ev.target.value; store.set('litros', state.litros); pintaAhorro(); render(); });
 }
 
 // sábado → sábados, domingo → domingos; los demás no cambian
@@ -864,6 +911,7 @@ $('#q').addEventListener('input', (e) => { clearTimeout(qTimer); qTimer = setTim
 $('#showRestricted').checked = state.restricted;
 $('#showRestricted').addEventListener('change', (e) => { state.restricted = e.target.checked; store.set('restricted', state.restricted); render(); });
 $('#list').addEventListener('click', (e) => { const c = e.target.closest('.card'); if (c) openDetail(c.dataset.id); });
+$('#podio').addEventListener('click', (e) => { const c = e.target.closest('button[data-id]'); if (c) openDetail(c.dataset.id); });
 $('#dClose').addEventListener('click', () => $('#detail').close());
 $('#detail').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 $('#dRange').addEventListener('click', (e) => {

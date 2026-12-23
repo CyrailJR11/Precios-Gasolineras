@@ -1,6 +1,7 @@
 // Datos de prueba deterministas para las pruebas E2E: se interceptan las peticiones de la web
 // (copia horaria, histórico, medias y API en directo del Ministerio).
 import { readFileSync } from 'node:fs';
+import { expect } from '@playwright/test';
 import { transform, FUEL_LABELS } from '../../docs/transform.mjs';
 
 export const RAW = JSON.parse(readFileSync(new URL('../fixtures/ministerio-girona.json', import.meta.url), 'utf8'));
@@ -108,4 +109,15 @@ export async function cardNames(page) {
 export async function abrirZona(page) {
   const btn = page.locator('#zonaBtn');
   if ((await btn.getAttribute('aria-expanded')) !== 'true') await btn.click();
+}
+
+/** Si la cabecera se ha recogido al bajar por la lista, la despliega con su pestaña, como haría la persona. */
+export async function mostrarFiltros(page) {
+  const tab = page.locator('#topTab');
+  if (await tab.isVisible() && (await tab.getAttribute('aria-expanded')) === 'false') await tab.click();
+  await expect(page.locator('#favBtn')).toBeVisible();
+  // Espera a que acabe la animación de desplegar (si no, los colores a medio camino confunden a axe)
+  await page.waitForFunction(() => document.getAnimations()
+    .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity)
+    .every((a) => a.playState !== 'running'), null, { timeout: 5000 });
 }
