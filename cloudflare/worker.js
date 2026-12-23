@@ -2,7 +2,7 @@
 //
 // GitHub retrasa o descarta a veces sus tareas programadas cuando tiene mucha carga; este Worker
 // las lanza desde fuera con la API oficial (workflow_dispatch), que es lo mismo que pulsar
-// "Run workflow". No tiene dirección pública: solo se ejecuta con su programación (cron).
+// "Run workflow". Además hace de puente al Ministerio para el recolector (ver más abajo).
 //
 // Necesita un secreto GITHUB_TOKEN: un token "fine-grained" de GitHub limitado al repositorio
 // Precios-Gasolineras con el permiso "Actions: Read and write". Se guarda cifrado en Cloudflare.
@@ -38,7 +38,57 @@ export async function dispatch(env, fetchImpl = fetch) {
   return { ok: false, status: res.status, error };
 }
 
+// ---------- Puente al Ministerio ----------
+// GitHub Actions (EE. UU.) no llega a la API del Ministerio desde que se mudó a
+// energia.serviciosmin.gob.es. Este Worker se ejecuta en Madrid (placement en wrangler.toml) y
+// hace de puente: el recolector le pide /ministerio/FiltroCCAA/09 y él lo pide al Ministerio.
+// Solo deja pedir las rutas de precios de Cataluña y solo con el secreto PROXY_TOKEN: no es un
+// proxy abierto. Los datos no se tocan: llegan tal cual los da el Ministerio.
+export const MINISTERIO = 'https://energia.serviciosmin.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/';
+const RUTAS = /^(FiltroCCAA\/09|FiltroProvincia\/(08|17|25|43))$/;
+
+// Comparación en tiempo constante, para no dar pistas del token por lo que tarda en responder
+function mismoToken(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || !b) return false;
+  const ea = new TextEncoder().encode(a), eb = new TextEncoder().encode(b);
+  let diff = ea.length ^ eb.length;
+  for (let i = 0; i < eb.length; i++) diff |= (ea[i] ?? 0) ^ eb[i];
+  return diff === 0;
+}
+
+const responder = (status, cuerpo, extra = {}) => new Response(typeof cuerpo === 'string' ? cuerpo : JSON.stringify(cuerpo), {
+  status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...extra },
+});
+
+export async function puente(request, env, fetchImpl = fetch) {
+  const url = new URL(request.url);
+  if (request.method !== 'GET') return responder(405, { error: 'Solo GET' });
+  if (!url.pathname.startsWith('/ministerio/')) return responder(404, { error: 'No existe' });
+  const auth = request.headers.get('Authorization') || '';
+  if (!mismoToken(auth.replace(/^Bearer /, ''), env.PROXY_TOKEN)) return responder(401, { error: 'No autorizado' });
+  const ruta = url.pathname.slice('/ministerio/'.length);
+  if (!RUTAS.test(ruta)) return responder(404, { error: 'Ruta no permitida' });
+  const colo = request.cf?.colo || '';
+  try {
+    const res = await fetchImpl(MINISTERIO + ruta, {
+      headers: { Accept: 'application/json', 'User-Agent': 'precios-carburantes-cataluna/1.0' },
+      signal: AbortSignal.timeout(50_000),
+    });
+    const cuerpo = await res.text();
+    if (!res.ok) console.error(`El Ministerio respondió ${res.status} desde ${colo}`);
+    return responder(res.status, cuerpo, { 'X-Colo': colo });
+  } catch (e) {
+    console.error(`No se llega al Ministerio desde ${colo}: ${e.message}`);
+    // 504: para el recolector cuenta como «Ministerio caído» y pasa al respaldo
+    return responder(504, { error: 'El Ministerio no responde' }, { 'X-Colo': colo });
+  }
+}
+
 export default {
+  fetch(request, env) {
+    return puente(request, env);
+  },
+
   async scheduled(controller, env, ctx) {
     ctx.waitUntil(dispatch(env).then((r) => {
       // Lanzar el error hace que el panel de Cloudflare marque la ejecución como fallida

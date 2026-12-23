@@ -381,3 +381,51 @@ test('sin precios nuevos: la copia guardada se completa con las flechas sin toca
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('GitHub no llega al Ministerio: los precios oficiales llegan a través del Worker de Cloudflare', async () => {
+  const dir = await tmp();
+  // Servidor que hace de Worker: exige el token y devuelve la respuesta del Ministerio
+  let pedidos = [];
+  const worker = createServer((req, res) => {
+    pedidos.push({ url: req.url, auth: req.headers.authorization });
+    if (req.headers.authorization !== 'Bearer tok') { res.writeHead(401); res.end('{}'); return; }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(fixture));
+  });
+  await new Promise((ok) => worker.listen(0, '127.0.0.1', ok));
+  const wurl = `http://127.0.0.1:${worker.address().port}`;
+  // fetch que deja pasar el puente por http en la prueba (en producción solo se acepta https)
+  try {
+    next = [{ status: 503, body: '' }, { status: 503, body: '' }, { status: 503, body: '' }];
+    respaldo = { status: 200, body: CSV_OK };
+    respaldoRequests = 0;
+    const r = await run({ ...opts(dir, T0), ccaa: '09', proxy: { url: wurl, token: 'tok' } });
+    assert.equal(r.origen, 'ministerio');
+    assert.equal(r.via, 'cloudflare');
+    assert.equal(respaldoRequests, 0, 'no hace falta el respaldo');
+    assert.deepEqual(pedidos.map((p) => p.url), ['/ministerio/FiltroCCAA/09']);
+    assert.equal(pedidos[0].auth, 'Bearer tok');
+    const latest = await readJ(join(dir, 'latest.json'));
+    assert.equal(latest.origen, 'ministerio');
+    assert.equal(latest.estaciones.length, 7);
+
+    // Si el Worker tampoco llega, se usa el respaldo como siempre
+    next = [{ status: 503, body: '' }, { status: 503, body: '' }, { status: 503, body: '' }];
+    const r2 = await run({ ...opts(dir, hours(10)), ccaa: '09', proxy: { url: wurl, token: 'mal' } });
+    assert.equal(r2.origen, 'preciosgasolina');
+    assert.equal(respaldoRequests, 1);
+  } finally {
+    next = [];
+    respaldo = { status: 503, body: '' };
+    worker.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('el puente solo se activa con una dirección https y un token', async () => {
+  const { proxyDesdeEntorno } = await import('../../scripts/collect.mjs');
+  assert.equal(proxyDesdeEntorno({}), null);
+  assert.equal(proxyDesdeEntorno({ MINISTERIO_PROXY_URL: 'https://x.workers.dev' }), null);
+  assert.equal(proxyDesdeEntorno({ MINISTERIO_PROXY_URL: 'http://x.workers.dev', MINISTERIO_PROXY_TOKEN: 't' }), null);
+  assert.deepEqual(proxyDesdeEntorno({ MINISTERIO_PROXY_URL: ' https://x.workers.dev/ ', MINISTERIO_PROXY_TOKEN: ' t ' }), { url: 'https://x.workers.dev', token: 't' });
+});

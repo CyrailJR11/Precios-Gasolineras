@@ -44,3 +44,58 @@ test('la ejecución programada falla visiblemente si GitHub rechaza la petición
   await assert.rejects(pending[0], /No se pudo lanzar la tarea/);
   restore();
 });
+
+// ---------- Puente al Ministerio ----------
+import { puente, MINISTERIO } from '../../cloudflare/worker.js';
+
+const pedir = (path, { token = 'secreto', method = 'GET' } = {}) => {
+  const r = new Request('https://gasolina.example.workers.dev' + path, { method, headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  Object.defineProperty(r, 'cf', { value: { colo: 'MAD' } });
+  return r;
+};
+const ENV = { PROXY_TOKEN: 'secreto' };
+
+test('puente: con el token pide al Ministerio la ruta de Cataluña y devuelve su respuesta tal cual', async () => {
+  let pedido;
+  const fetchImpl = async (url) => { pedido = url; return new Response('{"ListaEESSPrecio":[]}', { status: 200 }); };
+  const res = await puente(pedir('/ministerio/FiltroCCAA/09'), ENV, fetchImpl);
+  assert.equal(pedido, MINISTERIO + 'FiltroCCAA/09');
+  assert.equal(res.status, 200);
+  assert.equal(await res.text(), '{"ListaEESSPrecio":[]}');
+  assert.equal(res.headers.get('X-Colo'), 'MAD');
+});
+
+test('puente: sin token, con otro token o sin secreto configurado responde 401 y no llama al Ministerio', async () => {
+  let llamado = false;
+  const fetchImpl = async () => { llamado = true; return new Response('{}'); };
+  assert.equal((await puente(pedir('/ministerio/FiltroCCAA/09', { token: '' }), ENV, fetchImpl)).status, 401);
+  assert.equal((await puente(pedir('/ministerio/FiltroCCAA/09', { token: 'otro' }), ENV, fetchImpl)).status, 401);
+  assert.equal((await puente(pedir('/ministerio/FiltroCCAA/09', { token: 'secret' }), ENV, fetchImpl)).status, 401);
+  assert.equal((await puente(pedir('/ministerio/FiltroCCAA/09'), {}, fetchImpl)).status, 401);
+  assert.equal(llamado, false);
+});
+
+test('puente: no es un proxy abierto (solo rutas de precios de Cataluña y solo GET)', async () => {
+  let llamado = false;
+  const fetchImpl = async () => { llamado = true; return new Response('{}'); };
+  for (const p of ['/ministerio/FiltroCCAA/13', '/ministerio/FiltroProvincia/28', '/ministerio/../../otra', '/ministerio/https://evil.example', '/otra', '/ministerio/FiltroCCAA/09/x']) {
+    assert.equal((await puente(pedir(p), ENV, fetchImpl)).status, 404, p);
+  }
+  assert.equal((await puente(pedir('/ministerio/FiltroCCAA/09', { method: 'POST' }), ENV, fetchImpl)).status, 405);
+  assert.equal(llamado, false);
+  for (const pr of ['08', '17', '25', '43']) assert.equal((await puente(pedir(`/ministerio/FiltroProvincia/${pr}`), ENV, async () => new Response('{}'))).status, 200);
+});
+
+test('puente: si el Ministerio no responde devuelve 504 (el recolector pasa al respaldo)', async () => {
+  const restore = quiet();
+  const res = await puente(pedir('/ministerio/FiltroCCAA/09'), ENV, async () => { throw new TypeError('fetch failed'); });
+  const res503 = await puente(pedir('/ministerio/FiltroCCAA/09'), ENV, async () => new Response('caído', { status: 503 }));
+  restore();
+  assert.equal(res.status, 504);
+  assert.equal(res503.status, 503);
+});
+
+test('el Worker atiende peticiones (fetch) además de la tarea programada', () => {
+  assert.equal(typeof worker.fetch, 'function');
+  assert.equal(typeof worker.scheduled, 'function');
+});
