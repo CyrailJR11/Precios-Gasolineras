@@ -1,7 +1,7 @@
 // Accesibilidad, diseño adaptable, temas, seguridad, PWA y funcionamiento sin conexión
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { mockData, waitLiveSettled, RAW, RAW_CAT, snapshot } from './helpers.mjs';
+import { mockData, waitLiveSettled, RAW, RAW_CAT, snapshot, mostrarFiltros } from './helpers.mjs';
 
 const axe = (page) => new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']);
 const serious = (r) => r.violations.filter((v) => ['serious', 'critical'].includes(v.impact));
@@ -40,6 +40,7 @@ test.describe('accesibilidad (axe, WCAG 2.1 AA)', () => {
       let v = serious(await axe(page).include('#detail').analyze());
       expect(v, describe(v)).toEqual([]);
       await page.locator('#dClose').click();
+      await mostrarFiltros(page);
       await page.locator('#favBtn').click();
       await expect(page.locator('.card')).toHaveCount(1);
       v = serious(await axe(page).analyze());
@@ -97,6 +98,7 @@ test.describe('accesibilidad (axe, WCAG 2.1 AA)', () => {
     await expect(dFav).toHaveAttribute('aria-pressed', 'false');
     await page.keyboard.press('Space');
     await page.keyboard.press('Escape');
+    await mostrarFiltros(page);
     await fav.focus();
     await page.keyboard.press('Enter');
     await expect(fav).toHaveAttribute('aria-pressed', 'true');
@@ -134,6 +136,7 @@ test.describe('diseño adaptable', () => {
       // Con favoritas: ficha con el botón pulsado y lista filtrada
       await page.locator('#dFav').click();
       await page.locator('#dClose').click();
+      await mostrarFiltros(page);
       await page.locator('#favBtn').click();
       expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
       // Los recuadros del resumen (con «€/L») no se salen de la pantalla
@@ -216,6 +219,7 @@ test.describe('seguridad', () => {
       await page.reload();
       await waitLiveSettled(page);
       await expect(page.locator('.card')).toHaveCount(6);
+      await mostrarFiltros(page);
       await page.locator('#favBtn').click();
       await expect(page.locator('#status')).toContainText('Aún no tienes favoritas');
     }
@@ -223,12 +227,14 @@ test.describe('seguridad', () => {
     await page.reload();
     await waitLiveSettled(page);
     await expect(page.locator('.card')).toHaveCount(6);
+    await mostrarFiltros(page);
     await page.locator('#favBtn').click();
     // Solo cuenta el id válido que existe; lo demás se ignora sin pintarse
     await expect(page.locator('.card')).toHaveCount(1);
     expect(await page.evaluate(() => window.__xss)).toBeUndefined();
     expect(await page.locator('img').count()).toBe(0);
     // Al guardar otra favorita se limpian los valores que no son ids
+    await mostrarFiltros(page);
     await page.locator('#favBtn').click();
     await page.locator('.card').nth(1).click();
     await page.locator('#dFav').click();
@@ -246,6 +252,7 @@ test.describe('seguridad', () => {
     await page.locator('.card').first().click();
     await page.locator('#dFav').click();
     await page.locator('#dClose').click();
+    await mostrarFiltros(page);
     await page.locator('#favBtn').click();
     await page.reload();
     await waitLiveSettled(page);
@@ -257,7 +264,7 @@ test.describe('seguridad', () => {
     await page.goto('/');
     await waitLiveSettled(page);
     await page.locator('.card').first().click();
-    const link = page.getByRole('link', { name: 'Cómo llegar' });
+    const link = page.locator('#detail').getByRole('link', { name: 'Cómo llegar' });
     await expect(link).toHaveAttribute('target', '_blank');
     await expect(link).toHaveAttribute('rel', /noopener/);
   });

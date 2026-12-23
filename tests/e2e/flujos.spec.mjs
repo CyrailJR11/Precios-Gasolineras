@@ -1,6 +1,6 @@
 // Flujos de uso en el móvil
 import { test, expect } from '@playwright/test';
-import { mockData, waitLiveSettled, cardPrices, cardNames, GIRONA, RAW, RAW_CAT, snapshot, abrirZona } from './helpers.mjs';
+import { mockData, waitLiveSettled, cardPrices, cardNames, GIRONA, RAW, RAW_CAT, snapshot, abrirZona, mostrarFiltros } from './helpers.mjs';
 
 /** Hora actual en Madrid, con decimales (p. ej. 9,5 = 9:30). */
 const horaMadrid = () => {
@@ -661,16 +661,10 @@ test('gasolinera sin ubicar (0,0): «Cómo llegar» busca por la dirección', as
   await page.goto('/');
   await waitLiveSettled(page);
   await page.locator('.card', { hasText: 'Galp' }).filter({ hasText: 'Catalunya' }).click();
-  await expect(page.getByRole('link', { name: 'Cómo llegar' }))
+  await expect(page.locator('#detail').getByRole('link', { name: 'Cómo llegar' }))
     .toHaveAttribute('href', 'https://www.google.com/maps/dir/?api=1&destination=Avinguda%20Catalunya%2C%203%2C%2043002%20Tarragona');
 });
 
-/** Si la cabecera se ha recogido al bajar por la lista, la despliega con su pestaña, como haría la persona. */
-async function mostrarFiltros(page) {
-  const tab = page.locator('#topTab');
-  if (await tab.isVisible() && (await tab.getAttribute('aria-expanded')) === 'false') await tab.click();
-  await expect(page.locator('#favBtn')).toBeVisible();
-}
 
 test.describe('favoritas', () => {
   test.beforeEach(async ({ page }) => {
@@ -873,5 +867,78 @@ test.describe('ahorro, lo que compensa y mejor día', () => {
     await page.locator('.card').first().click();
     await expect(page.locator('#chart svg')).toBeVisible();
     await expect(page.locator('#dDia')).toBeHidden();
+  });
+});
+
+test.describe('podio: la más barata ahora', () => {
+  const precio = (t) => Number(t.replace(/[^\d,]/g, '').replace(',', '.'));
+  const listaOrdenada = (page) => page.locator('.card .price .v').evaluateAll((vs) => vs.map((v) => Number(v.textContent.replace(',', '.'))).sort((a, b) => a - b));
+
+  test('enseña la 1.ª en grande y la 2.ª y 3.ª, del combustible y la lista que se ven', async ({ page }) => {
+    await mockData(page);
+    await page.goto('/');
+    await waitLiveSettled(page);
+    const podio = page.locator('#podio');
+    await expect(podio).toBeVisible();
+    await expect(podio.locator('.hero-lbl')).toHaveText(/La más barata ahora/);
+    const orden = await listaOrdenada(page);
+    expect(precio(await podio.locator('.hero-price .v').innerText())).toBe(orden[0]);
+    const minis = await podio.locator('.mini .mini-price .v').allInnerTexts();
+    expect(minis.map(precio)).toEqual(orden.slice(1, 3));
+    await expect(podio.getByRole('img', { name: 'Segunda' })).toBeVisible();
+    await expect(podio.getByRole('img', { name: 'Tercera' })).toBeVisible();
+    // Ahorro frente a la media de la lista, con los litros elegidos (50 por defecto)
+    await expect(podio.locator('.hero-delta')).toHaveText(/^\d+,\d cts\. por debajo de la media · llenar 50 L ahorra \d+,\d{2} €$/);
+    await expect(podio.getByRole('link', { name: 'Cómo llegar' })).toHaveAttribute('href', /google\.com\/maps\/dir\/\?api=1&destination=/);
+    await expect(podio.getByRole('link', { name: 'Cómo llegar' })).toHaveAttribute('rel', 'noopener');
+
+    // Cambiar de combustible cambia el podio
+    await page.locator('#fuelChips').getByRole('radio', { name: 'Diésel', exact: true }).click();
+    const ordenD = await listaOrdenada(page);
+    expect(precio(await podio.locator('.hero-price .v').innerText())).toBe(ordenD[0]);
+    await expect(podio).toHaveAttribute('aria-label', /Diésel/);
+  });
+
+  test('sigue la zona y la búsqueda, y tocarla abre su ficha', async ({ page }) => {
+    await mockData(page);
+    await page.goto('/');
+    await waitLiveSettled(page);
+    const nombre = (await page.locator('.card .name').nth(2).innerText()).split('\n')[0].trim();
+    await page.locator('#q').fill(nombre);
+    await expect(page.locator('#podio .hero-name')).toHaveText(new RegExp(nombre, 'i'));
+    const enPodio = await page.locator('#podio .hero-name').innerText();
+    await page.locator('#podio .hero-main').click();
+    await expect(page.locator('#detail')).toBeVisible();
+    await expect(page.locator('#dTitle')).toHaveText(enPodio);
+    await page.locator('#dClose').click();
+    // Sin resultados, el podio desaparece
+    await page.locator('#q').fill('zzzz-no-existe');
+    await expect(page.locator('#podio')).toBeHidden();
+  });
+
+  test('los litros de la ficha cambian el ahorro del podio', async ({ page }) => {
+    await mockData(page);
+    await page.goto('/');
+    await waitLiveSettled(page);
+    await page.locator('#podio .hero-main').click();
+    await page.locator('#dAhorro').getByLabel('Litros que echas').selectOption('30');
+    await page.locator('#dClose').click();
+    await expect(page.locator('#podio .hero-delta')).toContainText('llenar 30 L ahorra');
+  });
+
+  test('con «Lo que compensa» el podio es el de la que más compensa', async ({ page, context }) => {
+    await context.grantPermissions(['geolocation']);
+    await context.setGeolocation(GIRONA);
+    await mockData(page);
+    await page.goto('/');
+    await waitLiveSettled(page);
+    await page.getByRole('button', { name: 'Cerca de mí' }).click();
+    await page.getByLabel('Radio').selectOption('50');
+    await page.getByLabel('Ordenar por').selectOption('value');
+    await expect(page.locator('#podio .hero-lbl')).toHaveText(/La que más compensa/);
+    // La 1.ª del podio es la 1.ª de la lista, con su distancia
+    const primera = (await page.locator('.card .name').first().innerText()).split('\n')[0].trim();
+    await expect(page.locator('#podio .hero-name')).toHaveText(primera);
+    await expect(page.locator('#podio .hero-addr')).toContainText(/ · [\d,]+ k?m$/);
   });
 });
