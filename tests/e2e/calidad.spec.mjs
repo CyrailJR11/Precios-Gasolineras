@@ -28,6 +28,23 @@ test.describe('accesibilidad (axe, WCAG 2.1 AA)', () => {
       const v = serious(await axe(page).include('#detail').analyze());
       expect(v, describe(v)).toEqual([]);
     });
+
+    test(`favoritas (botón pulsado, estrella en la tarjeta y ficha) sin fallos graves (${scheme})`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await mockData(page);
+      await page.goto('/');
+      await waitLiveSettled(page);
+      await page.locator('.card').first().click();
+      await page.locator('#dFav').click();
+      await expect(page.locator('#dFav')).toHaveAttribute('aria-pressed', 'true');
+      let v = serious(await axe(page).include('#detail').analyze());
+      expect(v, describe(v)).toEqual([]);
+      await page.locator('#dClose').click();
+      await page.locator('#favBtn').click();
+      await expect(page.locator('.card')).toHaveCount(1);
+      v = serious(await axe(page).analyze());
+      expect(v, describe(v)).toEqual([]);
+    });
   }
 
   test('se puede usar con teclado: tarjetas enfocables y ficha con Enter', async ({ page }) => {
@@ -45,7 +62,7 @@ test.describe('accesibilidad (axe, WCAG 2.1 AA)', () => {
     await mockData(page);
     await page.goto('/');
     await waitLiveSettled(page);
-    for (const sel of ['#nearBtn', '#zonaBtn', '#q', '#source', '.card']) {
+    for (const sel of ['#nearBtn', '#favBtn', '#zonaBtn', '#q', '#source', '.card']) {
       const box = await page.locator(sel).first().boundingBox();
       expect(box.height, sel).toBeGreaterThanOrEqual(40);
     }
@@ -53,11 +70,42 @@ test.describe('accesibilidad (axe, WCAG 2.1 AA)', () => {
     const src = await page.locator('#source').boundingBox();
     expect(src.height).toBeGreaterThanOrEqual(44);
     expect(src.height).toBeLessThanOrEqual(56);
+    // Botones de la ficha, también en el móvil más estrecho
+    await page.setViewportSize({ width: 320, height: 700 });
+    await page.locator('.card').first().click();
+    for (const sel of ['#dFav', '#dMaps']) {
+      const box = await page.locator(sel).boundingBox();
+      expect(box.height, sel).toBeGreaterThanOrEqual(40);
+      expect(box.height, `${sel} en una sola línea`).toBeLessThanOrEqual(48);
+      expect(box.width, sel).toBeGreaterThanOrEqual(40);
+    }
+  });
+
+  test('los botones de favoritas dicen si están activados (aria-pressed) y se usan con teclado', async ({ page }) => {
+    await mockData(page);
+    await page.goto('/');
+    await waitLiveSettled(page);
+    const fav = page.getByRole('button', { name: 'Solo favoritas' });
+    await expect(fav).toHaveAttribute('aria-pressed', 'false');
+    await page.locator('.card').first().focus();
+    await page.keyboard.press('Enter');
+    const dFav = page.locator('#detail').getByRole('button', { name: 'Favorita' });
+    await dFav.focus();
+    await page.keyboard.press('Enter');
+    await expect(dFav).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Space');
+    await expect(dFav).toHaveAttribute('aria-pressed', 'false');
+    await page.keyboard.press('Space');
+    await page.keyboard.press('Escape');
+    await fav.focus();
+    await page.keyboard.press('Enter');
+    await expect(fav).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.card')).toHaveCount(1);
   });
 });
 
 test.describe('diseño adaptable', () => {
-  test('a 320px la fila de zona, buscador y «Cerca de mí» cabe con un sitio largo elegido', async ({ page }) => {
+  test('a 320px la fila de zona, buscador, «Cerca de mí» y favoritas cabe con un sitio largo elegido', async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem('gg.zona', JSON.stringify({ pr: '17', co: 'Gironès', mu: 'Girona' })));
     await page.setViewportSize({ width: 320, height: 800 });
     await mockData(page, { snap: snapshot({ raw: RAW_CAT }), liveBody: RAW_CAT });
@@ -65,7 +113,11 @@ test.describe('diseño adaptable', () => {
     await waitLiveSettled(page);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
     const near = await page.locator('#nearBtn').boundingBox();
-    expect(near.x + near.width).toBeLessThanOrEqual(320 - 16 + 0.5);
+    const fav = await page.locator('#favBtn').boundingBox();
+    expect(near.x + near.width).toBeLessThanOrEqual(fav.x);
+    expect(fav.x + fav.width).toBeLessThanOrEqual(320 - 16 + 0.5);
+    // El buscador sigue teniendo sitio para escribir
+    expect((await page.locator('#q').boundingBox()).width).toBeGreaterThanOrEqual(56);
   });
 
   for (const width of [320, 375, 414, 768, 1280]) {
@@ -79,6 +131,15 @@ test.describe('diseño adaptable', () => {
       await page.locator('.card').first().click();
       const overflowDlg = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       expect(overflowDlg).toBeLessThanOrEqual(0);
+      // Con favoritas: ficha con el botón pulsado y lista filtrada
+      await page.locator('#dFav').click();
+      await page.locator('#dClose').click();
+      await page.locator('#favBtn').click();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+      // Los recuadros del resumen (con «€/L») no se salen de la pantalla
+      for (const box of await page.locator('#summary .stat').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().right))) {
+        expect(box).toBeLessThanOrEqual(width);
+      }
     });
   }
 
@@ -144,6 +205,51 @@ test.describe('seguridad', () => {
     await expect(page.locator('#detail')).toBeVisible();
     expect(await page.evaluate(() => window.__xss)).toBeUndefined();
     expect(await page.locator('.card img, .card script, #detail img, .card b').count()).toBe(0);
+  });
+
+  test('favoritas guardadas con valores manipulados no rompen la web ni ejecutan nada', async ({ page }) => {
+    // Valores que no son una lista de ids: la web arranca igual, sin favoritas
+    await mockData(page);
+    for (const bad of ['"no es una lista"', '{"a":1}', 'no es json']) {
+      await page.goto('/');
+      await page.evaluate((v) => localStorage.setItem('gg.favs', v), bad);
+      await page.reload();
+      await waitLiveSettled(page);
+      await expect(page.locator('.card')).toHaveCount(6);
+      await page.locator('#favBtn').click();
+      await expect(page.locator('#status')).toContainText('Aún no tienes favoritas');
+    }
+    await page.evaluate(() => localStorage.setItem('gg.favs', '["<img src=x onerror=window.__xss=1>", 7, null, "1001"]'));
+    await page.reload();
+    await waitLiveSettled(page);
+    await expect(page.locator('.card')).toHaveCount(6);
+    await page.locator('#favBtn').click();
+    // Solo cuenta el id válido que existe; lo demás se ignora sin pintarse
+    await expect(page.locator('.card')).toHaveCount(1);
+    expect(await page.evaluate(() => window.__xss)).toBeUndefined();
+    expect(await page.locator('img').count()).toBe(0);
+    // Al guardar otra favorita se limpian los valores que no son ids
+    await page.locator('#favBtn').click();
+    await page.locator('.card').nth(1).click();
+    await page.locator('#dFav').click();
+    const guardado = await page.evaluate(() => JSON.parse(localStorage.getItem('gg.favs')));
+    expect(guardado.every((x) => typeof x === 'string')).toBe(true);
+    expect(guardado).not.toContain(7);
+  });
+
+  test('las favoritas solo se guardan en el móvil: no se envían a ningún sitio', async ({ page }) => {
+    const enviados = [];
+    page.on('request', (r) => { if (r.method() !== 'GET' || /1001|1002|1003|1004|1005|1006/.test(new URL(r.url()).search)) enviados.push(r.url()); });
+    await mockData(page);
+    await page.goto('/');
+    await waitLiveSettled(page);
+    await page.locator('.card').first().click();
+    await page.locator('#dFav').click();
+    await page.locator('#dClose').click();
+    await page.locator('#favBtn').click();
+    await page.reload();
+    await waitLiveSettled(page);
+    expect(enviados).toEqual([]);
   });
 
   test('el enlace a Google Maps abre en otra pestaña sin acceso a la web (noopener)', async ({ page }) => {
