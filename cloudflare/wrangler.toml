@@ -3,7 +3,13 @@
 name = "gasolina-girona-cron"
 main = "worker.js"
 compatibility_date = "2025-11-01"
-workers_dev = false
+# Dirección pública (…workers.dev) para el puente al Ministerio; sin el secreto PROXY_TOKEN responde 401
+workers_dev = true
+
+# Ejecutar el puente en Madrid: la API del Ministerio no responde a conexiones desde fuera de España.
+# (Solo afecta al fetch(); la tarea programada se ejecuta donde Cloudflare quiera, y no lo necesita.)
+[placement]
+region = "gcp:europe-southwest1"
 
 [triggers]
 # Minutos 8 y 38 (UTC): intercalado con la programación propia de GitHub (23 y 53)

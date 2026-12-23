@@ -21,6 +21,10 @@ jobs:
     timeout-minutes: 10
     env:
       HEALTHCHECK_URL: ${{ secrets.HEALTHCHECK_URL }}
+      # Puente al Ministerio a través del Worker de Cloudflare (en Madrid). Opcional: sin estos
+      # secretos se va directo al Ministerio y, si no responde, a preciosgasolina.es.
+      MINISTERIO_PROXY_URL: ${{ secrets.MINISTERIO_PROXY_URL }}
+      MINISTERIO_PROXY_TOKEN: ${{ secrets.MINISTERIO_PROXY_TOKEN }}
     steps:
       - uses: actions/checkout@v5
 
@@ -32,7 +36,7 @@ jobs:
       # se usan los precios de preciosgasolina.es (solo si son más nuevos que la copia guardada) y se
       # marca ministerio_caido=true; el Informe diario lo cuenta cada noche. En cuanto el Ministerio
       # responde, se vuelve a él sin tocar nada.
-      - name: Descargar precios (Ministerio y, si falla, preciosgasolina.es)
+      - name: Descargar precios (Ministerio, si no llega a través de Cloudflare y, si falla, preciosgasolina.es)
         id: collect
         run: node scripts/collect.mjs
 

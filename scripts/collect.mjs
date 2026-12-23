@@ -21,12 +21,12 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const AVG_KEEP_DAYS = 400;
 export const AVG_MIN_STATIONS = 3;
 
-export async function fetchWithRetry(url, { tries = 4, fetchImpl = fetch, delayMs = 5000, timeoutMs = 60_000, log = console } = {}) {
+export async function fetchWithRetry(url, { tries = 4, fetchImpl = fetch, delayMs = 5000, timeoutMs = 60_000, log = console, headers = {} } = {}) {
   let lastErr;
   for (let i = 0; i < tries; i++) {
     try {
       const res = await fetchImpl(url, {
-        headers: { Accept: 'application/json', 'User-Agent': 'precios-carburantes-cataluna/1.0' },
+        headers: { Accept: 'application/json', 'User-Agent': 'precios-carburantes-cataluna/1.0', ...headers },
         signal: AbortSignal.timeout(timeoutMs),
       });
       if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
@@ -183,6 +183,17 @@ export function mergeMasReciente(previas, nuevas) {
   ];
 }
 
+/**
+ * Puente al Ministerio a través del Worker de Cloudflare (que se ejecuta en Madrid), para cuando
+ * GitHub no llega al Ministerio desde fuera de España. Se activa con los secretos
+ * MINISTERIO_PROXY_URL (p. ej. https://gasolina-girona-cron.<cuenta>.workers.dev) y MINISTERIO_PROXY_TOKEN.
+ */
+export function proxyDesdeEntorno(env = process.env) {
+  const url = (env.MINISTERIO_PROXY_URL || '').trim().replace(/\/+$/, '');
+  const token = (env.MINISTERIO_PROXY_TOKEN || '').trim();
+  return /^https:\/\//.test(url) && token ? { url, token } : null;
+}
+
 /** Ejecuta una recogida completa. Todo es inyectable para poder probarlo. */
 export async function run({
   ccaa = CCAA,
@@ -192,15 +203,33 @@ export async function run({
   fetchImpl = fetch,
   retry = {},
   respaldo = {},
+  proxy = proxyDesdeEntorno(),
   log = console,
 } = {}) {
   const latestPath = join(dataDir, 'latest.json');
-  let raw, stations, origen, fechaDatos, errMinisterio;
+  let raw, stations, origen, fechaDatos, errMinisterio, via;
   try {
-    raw = await fetchWithRetry(apiUrl, { fetchImpl, log, ...retry });
+    try {
+      // Con el puente configurado no hace falta insistir tanto directamente
+      raw = await fetchWithRetry(apiUrl, { fetchImpl, log, ...(proxy ? { tries: 2 } : {}), ...retry });
+      via = 'directo';
+    } catch (e) {
+      if (!proxy || !isMinisterioCaido(e)) throw e;
+      log.warn(`No se llega al Ministerio directamente (${e.message}): se prueba a través del Worker de Cloudflare.`);
+      try {
+        raw = await fetchWithRetry(`${proxy.url}/ministerio/FiltroCCAA/${ccaa}`, {
+          fetchImpl, log, ...retry, tries: Math.min(retry.tries ?? 3, 3), headers: { Authorization: `Bearer ${proxy.token}` },
+        });
+        via = 'cloudflare';
+      } catch (e2) {
+        log.warn(`El Worker de Cloudflare tampoco llega al Ministerio (${e2.message}).`);
+        throw e;
+      }
+    }
     stations = transform(raw);
     origen = 'ministerio';
     fechaDatos = now.toISOString();
+    if (via === 'cloudflare') log.log('Precios oficiales del Ministerio recibidos a través del Worker de Cloudflare.');
   } catch (e) {
     // Solo se recurre al respaldo si el Ministerio está caído; si ha cambiado algo (4xx, otro
     // formato...) se falla para que llegue el aviso y se revise.
@@ -278,7 +307,7 @@ export async function run({
   await writeFile(latestPath, JSON.stringify(latest));
 
   log.log(`OK (${origen}): ${stations.length} estaciones, ${changed} con cambios de precio (${now.toISOString()})`);
-  return { stations: stations.length, changed, origen, errMinisterio };
+  return { stations: stations.length, changed, origen, via, errMinisterio };
 }
 
 /**
