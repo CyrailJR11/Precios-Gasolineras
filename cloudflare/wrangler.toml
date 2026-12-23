@@ -5,6 +5,8 @@ main = "worker.js"
 compatibility_date = "2025-11-01"
 # Dirección pública (…workers.dev) para el puente al Ministerio; sin el secreto PROXY_TOKEN responde 401
 workers_dev = true
+# Sin direcciones de vista previa por versión: solo la dirección principal
+preview_urls = false
 
 # Ejecutar el puente en Madrid: la API del Ministerio no responde a conexiones desde fuera de España.
 # (Solo afecta al fetch(); la tarea programada se ejecuta donde Cloudflare quiera, y no lo necesita.)
