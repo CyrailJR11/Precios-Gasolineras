@@ -1,7 +1,9 @@
 // Conversión de la respuesta de la API del Ministerio al formato compacto de la app.
 // Lo usan tanto el recolector horario (Node) como la web (navegador), para que ambos den lo mismo.
 
-const API_ROOT = 'https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/';
+// Desde diciembre de 2026 la dirección antigua (sedeaplicaciones.minetur.gob.es) da 503: el servicio
+// sigue igual en energia.serviciosmin.gob.es.
+const API_ROOT = 'https://energia.serviciosmin.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/';
 // Una provincia: API_BASE + '17'. Toda una comunidad autónoma: API_CCAA + '09'.
 export const API_BASE = API_ROOT + 'FiltroProvincia/';
 export const API_CCAA = API_ROOT + 'FiltroCCAA/';

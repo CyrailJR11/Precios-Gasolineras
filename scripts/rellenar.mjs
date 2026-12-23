@@ -21,7 +21,7 @@ import { escribirSeguro, fetchWithRetry, isMinisterioCaido, leerHistorial, updat
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const API_HIST_CCAA =
-  'https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestresHist/FiltroCCAA/';
+  'https://energia.serviciosmin.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestresHist/FiltroCCAA/';
 export const MAX_DIAS = 400; // lo mismo que se guardan las medias (AVG_KEEP_DAYS)
 
 /** Fecha en el formato de la API histórica: dd-mm-aaaa. */

@@ -101,11 +101,11 @@ test('isValidResponse', () => {
 
 test('cada combustible tiene etiqueta y la URL base apunta a FiltroProvincia', () => {
   assert.deepEqual(Object.keys(FUEL_LABELS), Object.keys(FUELS));
-  assert.match(API_BASE, /^https:\/\/sedeaplicaciones\.minetur\.gob\.es\/.+\/FiltroProvincia\/$/);
+  assert.match(API_BASE, /^https:\/\/energia\.serviciosmin\.gob\.es\/.+\/FiltroProvincia\/$/);
 });
 
 test('Cataluña: URL de la comunidad, código 09 y sus cuatro provincias', () => {
-  assert.match(API_CCAA, /^https:\/\/sedeaplicaciones\.minetur\.gob\.es\/.+\/FiltroCCAA\/$/);
+  assert.match(API_CCAA, /^https:\/\/energia\.serviciosmin\.gob\.es\/.+\/FiltroCCAA\/$/);
   assert.equal(CCAA, '09');
   assert.deepEqual(PROVINCIAS, { '08': 'Barcelona', '17': 'Girona', '25': 'Lleida', '43': 'Tarragona' });
 });
