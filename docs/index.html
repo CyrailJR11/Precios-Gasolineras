@@ -15,7 +15,7 @@
   <link rel="apple-touch-icon" href="icon-192.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Gasolina CAT">
-  <link rel="stylesheet" href="style.css?v=20">
+  <link rel="stylesheet" href="style.css?v=21">
 </head>
 <body>
   <header class="top" id="top">
@@ -90,6 +90,7 @@
         <select id="sort">
           <option value="price">Precio</option>
           <option value="dist">Distancia</option>
+          <option value="value">Lo que compensa</option>
         </select>
       </label>
     </div>
@@ -132,6 +133,7 @@
         <button id="dFav" class="btn fav-btn" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path d="M12 3.2l2.7 5.5 6 .9-4.35 4.25 1.03 6L12 17l-5.38 2.85 1.03-6L3.3 9.6l6-.9z"/></svg><span class="fav-txt">Favorita</span></button>
       </div>
       <div id="dPrices" class="prices"></div>
+      <div id="dAhorro" class="ahorro" hidden></div>
 
       <h3>Histórico de precios</h3>
       <div class="chips small-chips" id="dFuelChips" role="radiogroup" aria-label="Combustible del gráfico"></div>
@@ -142,6 +144,7 @@
         <button type="button" role="radio" data-days="365" aria-checked="false">1 año</button>
       </div>
       <div id="chart" class="chart"></div>
+      <p id="dDia" class="mejor-dia small" hidden></p>
       <details class="table-view">
         <summary class="small">Ver cambios de precio en tabla</summary>
         <table id="dTable" class="small"></table>
@@ -149,6 +152,6 @@
     </div>
   </dialog>
 
-  <script type="module" src="app.js?v=25"></script>
+  <script type="module" src="app.js?v=26"></script>
 </body>
 </html>

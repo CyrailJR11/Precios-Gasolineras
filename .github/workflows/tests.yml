@@ -51,7 +51,27 @@ jobs:
         with:
           node-version: 22
       - run: npm install --no-audit --no-fund
-      - run: npx playwright install --with-deps chromium webkit
+      # Los navegadores se guardan en caché por versión de Playwright: así casi nunca hay que
+      # descargarlos (esa descarga es la que a veces se quedaba colgada hasta el límite de 20 min).
+      - id: pw
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - id: cache-pw
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}-chromium-webkit
+      # Si la descarga se cuelga, se corta a los 4 minutos y se reintenta (hasta 3 veces)
+      - name: Instalar navegadores
+        if: steps.cache-pw.outputs.cache-hit != 'true'
+        run: |
+          for i in 1 2 3; do
+            timeout 240 npx playwright install chromium webkit && exit 0
+            echo "Descarga de navegadores interrumpida (intento $i), reintentando…"
+          done
+          exit 1
+      - name: Dependencias del sistema de los navegadores
+        timeout-minutes: 6
+        run: npx playwright install-deps chromium webkit
       - run: npm run test:e2e
         env:
           CI: 'true'

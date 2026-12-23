@@ -498,9 +498,23 @@ body { padding-top: var(--top-h, 268px); }
   background: var(--led-bg); color: var(--led); text-shadow: 0 0 10px var(--led-glow);
 }
 .summary .stat:nth-child(1) .v .u { color: #a9b3bf; text-shadow: none; }
+/* En el resumen el número y «€/L» van en una sola línea dentro del cartel */
+.summary .stat:nth-child(1) .v { white-space: nowrap; padding: 1px 5px; max-width: 100%; box-sizing: border-box; }
+@media (max-width: 400px) { .summary .stat:nth-child(1) .v .u { font-size: 10px; } }
 
 .trend.up { background: color-mix(in srgb, var(--up) 22%, transparent); color: var(--up); }
 .trend.up svg { stroke-width: 2.6; }
 .chg.up, .delta.above, .card:has(.delta.above) .price .v { color: var(--up); }
 .card:has(.delta.above) { box-shadow: inset 5px 0 0 var(--up), var(--shadow); }
 @media (prefers-reduced-motion: reduce) { .card:has(.delta.below) .price .v, .summary .stat:nth-child(1) .v { text-shadow: none; } }
+
+/* Ficha: «cuánto me ahorro» y mejor día para repostar */
+.ahorro {
+  display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 10px 12px;
+  border-radius: 12px; background: var(--surface-0); border: 1px solid var(--border);
+}
+.ahorro p { margin: 0; font-size: 13.5px; line-height: 1.4; }
+.ahorro .good { color: var(--good); }
+.ahorro .bad { color: var(--bad); }
+.ahorro select { min-height: 40px; min-width: 72px; }
+.mejor-dia { margin: 8px 0 0; padding: 8px 12px; border-radius: 10px; background: var(--surface-0); color: var(--text-secondary); }
