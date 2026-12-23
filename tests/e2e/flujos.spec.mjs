@@ -494,7 +494,7 @@ test('la cabecera se recoge al bajar, vuelve arriba del todo y se abre con la pe
 test.describe('toda Cataluña', () => {
   test('por defecto muestra las 4 provincias y pide al Ministerio toda la comunidad', async ({ page }) => {
     const urls = [];
-    page.on('request', (r) => { if (/minetur/.test(r.url())) urls.push(r.url()); });
+    page.on('request', (r) => { if (/serviciosmin/.test(r.url())) urls.push(r.url()); });
     await mockData(page, { snap: snapshot({ raw: RAW_CAT }), liveBody: RAW_CAT });
     await page.goto('/');
     await waitLiveSettled(page);
@@ -511,7 +511,7 @@ test.describe('toda Cataluña', () => {
 
   test('elegir una provincia filtra y solo pide en directo esa provincia', async ({ page }) => {
     const urls = [];
-    page.on('request', (r) => { if (/minetur/.test(r.url())) urls.push(r.url()); });
+    page.on('request', (r) => { if (/serviciosmin/.test(r.url())) urls.push(r.url()); });
     await page.addInitScript(() => localStorage.setItem('gg.scope', '"25"'));
     await mockData(page, { snap: snapshot({ raw: RAW_CAT }), liveBody: RAW_CAT });
     await page.goto('/');

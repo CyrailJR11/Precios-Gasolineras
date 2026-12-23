@@ -150,3 +150,10 @@ test('avisa si latest.json trae pocas gasolineras (p. ej. solo Girona)', async (
   assert.equal(r.ok, false);
   assert.match(r.detail, /272/);
 });
+
+test('checkDatos: con el respaldo (preciosgasolina.es) se admiten datos de hasta 16 h', async () => {
+  const conOrigen = (origen, min) => fakeFetch({ 'data/latest.json': res(200, { origen, actualizado: minAgo(min), estaciones: muchas(1600) }) });
+  assert.equal((await checkDatos(opts(conOrigen('preciosgasolina', 600)))).ok, true);
+  assert.equal((await checkDatos(opts(conOrigen('preciosgasolina', 1000)))).ok, false);
+  assert.equal((await checkDatos(opts(conOrigen('ministerio', 600)))).ok, false);
+});

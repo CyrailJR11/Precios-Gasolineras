@@ -20,6 +20,7 @@ import { API_CCAA, CCAA, PROVINCIAS, isValidResponse } from '../docs/transform.m
 export const SITE = 'https://cyrailjr11.github.io/Precios-Gasolineras/';
 export const REPO = 'CyrailJR11/Precios-Gasolineras';
 export const MAX_AGE_MIN = 120; // la tarea va cada 30 min: 2 h son 4 ejecuciones perdidas seguidas
+export const MAX_AGE_RESPALDO_MIN = 16 * 60;
 export const MIN_STATIONS = 1000; // Cataluña tiene unas 1.600
 
 const TZ = 'Europe/Madrid';
@@ -65,10 +66,12 @@ export async function checkDatos({ fetchImpl, site, now, maxAgeMin, retry }) {
   const at = new Date(d.actualizado);
   if (Number.isNaN(at.getTime())) return { ok: false, detail: `fecha "actualizado" no válida: ${d.actualizado}` };
   const ageMin = Math.round((now - at) / 60000);
-  if (ageMin > maxAgeMin) {
+  // El respaldo (preciosgasolina.es) solo publica dos veces al día: con él, los datos pueden tener hasta 16 h
+  const limite = d.origen === 'preciosgasolina' ? Math.max(maxAgeMin, MAX_AGE_RESPALDO_MIN) : maxAgeMin;
+  if (ageMin > limite) {
     return {
       ok: false,
-      detail: `los precios publicados son de hace ${ageMin} min (${horaGirona(at)}, hora de Girona); el máximo es ${maxAgeMin} min. ` +
+      detail: `los precios publicados son de hace ${ageMin} min (${horaGirona(at)}, hora de Girona); el máximo es ${limite} min. ` +
         'Revisa el Worker de Cloudflare y su token GITHUB_TOKEN, la tarea "Actualizar precios" y GitHub Pages.',
     };
   }

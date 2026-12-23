@@ -164,7 +164,7 @@ test.describe('seguridad', () => {
     await waitLiveSettled(page);
     await page.locator('.card').first().click();
     await expect(page.locator('#chart svg')).toBeVisible();
-    expect([...hosts].sort()).toEqual(['localhost:4173', 'sedeaplicaciones.minetur.gob.es']);
+    expect([...hosts].sort()).toEqual(['energia.serviciosmin.gob.es', 'localhost:4173']);
   });
 });
 
@@ -199,7 +199,7 @@ test.describe('sin conexión', () => {
   test('tras una visita, la web abre sin conexión con la última copia y lo indica', async ({ page, context, browserName }) => {
     test.skip(browserName !== 'chromium', 'Service worker solo en Chromium');
     // Sin page.route: con el service worker activo se usan los datos reales servidos en local
-    await page.route(/sedeaplicaciones\.minetur\.gob\.es/, (route) => route.fulfill({
+    await page.route(/energia\.serviciosmin\.gob\.es/, (route) => route.fulfill({
       status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(RAW),
     }));
     await page.goto('/');
@@ -209,7 +209,7 @@ test.describe('sin conexión', () => {
     expect(await page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
 
     await context.setOffline(true);
-    await page.route(/sedeaplicaciones\.minetur\.gob\.es/, (route) => route.abort('internetdisconnected'));
+    await page.route(/energia\.serviciosmin\.gob\.es/, (route) => route.abort('internetdisconnected'));
     await page.reload();
     await waitLiveSettled(page);
     await expect(page.locator('h1')).toHaveText('Combustibles de Cataluña');

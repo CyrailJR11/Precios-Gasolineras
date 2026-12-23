@@ -7,7 +7,7 @@ export const RAW = JSON.parse(readFileSync(new URL('../fixtures/ministerio-giron
 // Con toda Cataluña: 4 gasolineras más (2 en Barcelona, 1 en Lleida y 1 en Tarragona)
 export const RAW_CAT = JSON.parse(readFileSync(new URL('../fixtures/ministerio-cataluna.json', import.meta.url), 'utf8'));
 // La web pide una provincia (FiltroProvincia/17) o toda Cataluña (FiltroCCAA/09)
-export const MINISTERIO = /sedeaplicaciones\.minetur\.gob\.es\/.*(FiltroProvincia\/\d{2}|FiltroCCAA\/09)$/;
+export const MINISTERIO = /energia\.serviciosmin\.gob\.es\/.*(FiltroProvincia\/\d{2}|FiltroCCAA\/09)$/;
 
 /** Lo que respondería el Ministerio a esa URL: la provincia pedida o todo. */
 export function forUrl(raw, url) {
