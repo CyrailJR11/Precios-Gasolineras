@@ -44,9 +44,23 @@ const state = {
   // La casilla «Incluir venta restringida» está oculta: siempre se incluyen (salen con la etiqueta «Restringida»)
   restricted: true,
   shown: PAGE,
+  // Ver solo las gasolineras guardadas como favoritas (de toda Cataluña)
+  soloFavs: false,
 };
 
+// Favoritas: ids de gasolinera guardados en el dispositivo
+const favs = new Set((() => { const v = store.get('favs', []); return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []; })());
+const esFav = (id) => favs.has(id);
+function toggleFav(id) {
+  if (favs.has(id)) favs.delete(id); else favs.add(id);
+  store.set('favs', [...favs]);
+}
+const STAR = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path d="M12 3.2l2.7 5.5 6 .9-4.35 4.25 1.03 6L12 17l-5.38 2.85 1.03-6L3.3 9.6l6-.9z"/></svg>';
+
 const fmtPrice = (v) => v.toFixed(3).replace('.', ',');
+// Precio con su unidad: en texto «1,199 €/L»; en HTML la unidad va aparte para poder hacerla más pequeña
+const fmtEurL = (v) => `${fmtPrice(v)} €/L`;
+const eurL = (v) => `${fmtPrice(v)} <span class="u">€/L</span>`;
 const fmtKm = (km) => (km < 1 ? `${Math.round(km * 1000)} m` : `${km.toFixed(km < 10 ? 1 : 0).replace('.', ',')} km`);
 // Todas las horas se muestran en hora de Girona (España), aunque el móvil esté en otra zona horaria
 const TZ = 'Europe/Madrid';
@@ -216,7 +230,7 @@ function trendHtml(s, k) {
   const up = v > c[0];
   const cts = Math.abs(v - c[0]) * 100;
   const cuando = fmtDate(new Date(c[1] * 1000), { day: 'numeric', month: 'short' }).replace('.', '');
-  const label = `${up ? 'Ha subido' : 'Ha bajado'} ${cts.toFixed(1).replace('.', ',')} cts. desde el ${cuando} (antes ${fmtPrice(c[0])} €)`;
+  const label = `${up ? 'Ha subido' : 'Ha bajado'} ${cts.toFixed(1).replace('.', ',')} cts. desde el ${cuando} (antes ${fmtEurL(c[0])})`;
   return `<span class="trend ${up ? 'up' : 'down'}" role="img" aria-label="${esc(label)}" title="${esc(label)}">`
     + '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3v10M3.5 8.5 8 13l4.5-4.5"/></svg></span>';
 }
@@ -357,7 +371,7 @@ function pintaPestana() {
   tab.setAttribute('aria-expanded', String(!cab.recogida));
   const fuel = state.data ? state.data.fuels[state.fuel] : '';
   $('#topTabTxt').textContent = cab.recogida
-    ? [fuel, $('#zonaMain').textContent].filter(Boolean).join(' · ')
+    ? [fuel, state.soloFavs ? 'Favoritas' : $('#zonaMain').textContent].filter(Boolean).join(' · ')
     : 'Ocultar filtros';
   tab.setAttribute('aria-label', cab.recogida ? `Mostrar filtros (${$('#topTabTxt').textContent})` : 'Ocultar filtros');
 }
@@ -414,14 +428,16 @@ function setZona(change) {
 
 // ---------- Lista ----------
 function filtered() {
-  const { data, fuel, near, pos, radius, q, restricted } = state;
+  const { data, fuel, near, pos, radius, q, restricted, soloFavs } = state;
   const { pr, co, mu } = state.zona;
   const nq = norm(q);
   let rows = data.estaciones.filter((s) => s.p[fuel] != null && (restricted || !s.r));
+  // Las favoritas se ven siempre, estén en la zona elegida o no
+  if (soloFavs) rows = rows.filter((s) => esFav(s.id));
   if (near && pos) {
     rows = rows.map((s) => ({ ...s, dist: s.lat != null ? haversine(pos, s) : Infinity }));
     if (radius > 0) rows = rows.filter((s) => s.dist <= radius);
-  } else if (pr || co || mu) {
+  } else if (!soloFavs && (pr || co || mu)) {
     rows = rows.filter((s) => (!pr || s.pr === pr) && (!co || comarcaOf(s.m) === co) && (!mu || s.m === mu));
   }
   if (nq) rows = rows.filter((s) => norm(`${s.n} ${s.d} ${s.l} ${s.m}`).includes(nq));
@@ -439,17 +455,20 @@ function render() {
   const min = prices.length ? Math.min(...prices) : null;
   const avg = prices.length ? prices.reduce((a, b) => a + b, 0) / prices.length : null;
 
-  const scope = state.near && state.pos
+  const scope = state.soloFavs ? 'en tus favoritas' : state.near && state.pos
     ? (state.radius > 0 ? `a menos de ${state.radius} km` : 'por distancia')
     : (state.zona.mu || (state.zona.co && state.zona.co !== SIN_COMARCA ? `en la comarca ${state.zona.co}`
       : scopeProv() ? `en la provincia de ${PROVINCIAS[scopeProv()]}` : 'en Cataluña'));
   $('#summary').innerHTML = prices.length ? `
-    <div class="stat"><div class="k">Más barata</div><div class="v">${fmtPrice(min)} €</div></div>
-    <div class="stat"><div class="k">Media</div><div class="v">${fmtPrice(avg)} €</div></div>
+    <div class="stat"><div class="k">Más barata</div><div class="v">${eurL(min)}</div></div>
+    <div class="stat"><div class="k">Media</div><div class="v">${eurL(avg)}</div></div>
     <div class="stat"><div class="k">Gasolineras</div><div class="v">${rows.length}</div></div>` : '';
   $('#summary').setAttribute('aria-label', `${state.data.fuels[fuel]} ${scope}`);
 
-  $('#status').textContent = rows.length ? '' : (state.near && !state.pos
+  $('#status').textContent = rows.length ? '' : (state.soloFavs
+    ? (favs.size ? 'Ninguna de tus favoritas tiene este combustible o coincide con la búsqueda.'
+      : 'Aún no tienes favoritas. Abre una gasolinera y toca la estrella «Favorita».')
+    : state.near && !state.pos
     ? 'Obteniendo tu ubicación…'
     : 'No hay gasolineras con este combustible para el filtro elegido.');
 
@@ -468,7 +487,7 @@ function render() {
     ].join('');
     li.innerHTML = `
       <button class="card" type="button" data-id="${esc(s.id)}">
-        <span class="name">${esc(s.n)} ${badges}</span>
+        <span class="name">${esFav(s.id) ? `<span class="fav-mark" role="img" aria-label="Favorita">${STAR}</span>` : ''}${esc(s.n)} ${badges}</span>
         <span class="price">${trendHtml(s, fuel)}<span class="v">${fmtPrice(v)}</span> <span class="u">€/L</span>${deltaTxt}</span>
         <span class="addr">${esc(s.d)}</span>
         <span class="meta">${esc(s.l || s.m)}${s.dist != null && isFinite(s.dist) ? ' · ' + fmtKm(s.dist) : ''}${s.h ? ' · ' + esc(s.h) : ''}</span>
@@ -489,7 +508,7 @@ function toggleNear() {
   state.near = !state.near;
   $('#nearBtn').setAttribute('aria-pressed', String(state.near));
   $('#nearControls').hidden = !state.near;
-  for (const id of ZONA_IDS) $(id).disabled = state.near;
+  for (const id of ZONA_IDS) $(id).disabled = state.near || state.soloFavs;
   if (state.near) toggleZona(false);
   state.shown = PAGE;
   if (state.near && !state.pos) locate();
@@ -507,7 +526,7 @@ function locate() {
       state.near = false;
       $('#nearBtn').setAttribute('aria-pressed', 'false');
       $('#nearControls').hidden = true;
-      for (const id of ZONA_IDS) $(id).disabled = false;
+      for (const id of ZONA_IDS) $(id).disabled = state.soloFavs;
       render();
       $('#status').textContent = err.code === 1
         ? 'Permiso de ubicación denegado. Actívalo en los ajustes del navegador para usar «Cerca de mí».'
@@ -534,7 +553,8 @@ async function openDetail(id) {
   $('#dMaps').href = `https://www.google.com/maps/dir/?api=1&destination=${dest}`;
   const fuels = FUEL_ORDER.filter((k) => s.p[k] != null);
   $('#dPrices').innerHTML = fuels.map((k) =>
-    `<div class="stat" data-k="${esc(k)}"><div class="k">${esc(state.data.fuels[k])}</div><div class="v">${fmtPrice(s.p[k])} €</div>${cambioHtml(s, k)}</div>`).join('');
+    `<div class="stat" data-k="${esc(k)}"><div class="k">${esc(state.data.fuels[k])}</div><div class="v">${eurL(s.p[k])}</div>${cambioHtml(s, k)}</div>`).join('');
+  pintaFav();
   detail.fuel = fuels.includes(state.fuel) ? state.fuel : fuels[0];
   renderChips($('#dFuelChips'), fuels.map((k) => [k, state.data.fuels[k]]), detail.fuel, (k) => { detail.fuel = k; drawChart(); });
   $('#chart').innerHTML = '<div class="empty-chart">Cargando histórico…</div>';
@@ -552,6 +572,14 @@ async function openDetail(id) {
     detail.hist = {};
   }
   drawChart();
+}
+
+// Botón «Guardar en favoritas» de la ficha
+function pintaFav() {
+  const on = !!detail.st && esFav(detail.st.id);
+  const b = $('#dFav');
+  b.setAttribute('aria-pressed', String(on));
+  b.title = on ? 'Toca para quitarla de favoritas' : 'Guardar esta gasolinera en favoritas';
 }
 
 // avg.json guarda una media por provincia: { '17': { g95: [...] } }. El formato antiguo (solo Girona) era { g95: [...] }.
@@ -615,7 +643,7 @@ function drawChart() {
   let from = 0;
   while (from + 1 < full.length && full[from + 1][0] <= t0) from++;
   table.innerHTML = '<tr><th>Fecha</th><th>Precio</th></tr>' + full.slice(from).reverse().map(([ts, v]) =>
-    `<tr><td>${fmtDate(new Date(ts * 1000), { dateStyle: 'short', timeStyle: 'short' })}</td><td>${v == null ? 'No disponible' : fmtPrice(v) + ' €'}</td></tr>`).join('');
+    `<tr><td>${fmtDate(new Date(ts * 1000), { dateStyle: 'short', timeStyle: 'short' })}</td><td>${v == null ? 'No disponible' : fmtEurL(v)}</td></tr>`).join('');
 
   const st = clip(puentear(full), t0, t1);
   const ref = clip(puentear((avgCache && avgCache[detail.st.pr] && avgCache[detail.st.pr][k]) || []), t0, t1);
@@ -750,7 +778,7 @@ function drawChart() {
     tip.hidden = false;
     // Globo en una sola línea, en la franja de encima del gráfico, para no tapar nunca las líneas
     tip.innerHTML = `${fmtDate(new Date(t * 1000), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
-      · <b>${v == null ? '—' : fmtPrice(v) + ' €'}</b>${a != null ? ` · <span class="muted">Media ${fmtPrice(a)} €</span>` : ''}`;
+      · <b>${v == null ? '—' : fmtEurL(v)}</b>${a != null ? ` · <span class="muted">Media ${fmtEurL(a)}</span>` : ''}`;
     const sx = (x(t) / W) * r.width;
     const tw = tip.offsetWidth;
     tip.style.left = Math.max(0, Math.min(r.width - tw, sx - tw / 2)) + 'px';
@@ -767,6 +795,21 @@ $('#prov').addEventListener('change', (e) => setZona({ pr: e.target.value, co: '
 $('#comarca').addEventListener('change', (e) => setZona({ co: e.target.value, mu: '' }));
 $('#muni').addEventListener('change', (e) => setZona({ mu: e.target.value }));
 $('#nearBtn').addEventListener('click', toggleNear);
+$('#favBtn').addEventListener('click', () => {
+  state.soloFavs = !state.soloFavs;
+  $('#favBtn').setAttribute('aria-pressed', String(state.soloFavs));
+  // Con las favoritas la zona no se aplica: se ven estén donde estén
+  for (const id of ZONA_IDS) $(id).disabled = state.soloFavs || state.near;
+  if (state.soloFavs) toggleZona(false);
+  state.shown = PAGE;
+  render();
+});
+$('#dFav').addEventListener('click', () => {
+  if (!detail.st) return;
+  toggleFav(detail.st.id);
+  pintaFav();
+  render();
+});
 $('#radius').value = String(state.radius);
 $('#radius').addEventListener('change', (e) => { state.radius = +e.target.value; store.set('radius', state.radius); render(); });
 $('#sort').value = state.sort;

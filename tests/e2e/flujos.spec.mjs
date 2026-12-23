@@ -23,7 +23,7 @@ test.describe('carga de datos y barra de origen', () => {
     // Gasolina 95 por defecto; la de venta restringida (1004) sale siempre, con su etiqueta
     await expect.poll(() => cardPrices(page)).toEqual(['1,199', '1,269', '1,279', '1,549', '1,589', '1,629']);
     await expect.poll(() => cardNames(page)).toEqual(['Cooperativa Agrícola', 'Petrem', 'Ballenoil', 'Galp', 'Repsol', 'Shell']);
-    await expect(page.locator('#summary')).toContainText('1,199 €');
+    await expect(page.locator('#summary')).toContainText('1,199 €/L');
     await expect(page.locator('#summary')).toContainText('6');
     await expect(page.locator('.card').first()).toContainText('Más barata');
   });
@@ -296,7 +296,7 @@ test.describe('ficha de gasolinera', () => {
     const box = await chart.locator('svg').boundingBox();
     await page.mouse.move(box.x + box.width * 0.6, box.y + box.height / 2);
     await expect(chart.locator('.tip')).toBeVisible();
-    await expect(chart.locator('.tip')).toContainText('€');
+    await expect(chart.locator('.tip')).toContainText('€/L');
     await expect(chart.locator('.tip')).toContainText('Media');
     // El globo va en la franja de encima del gráfico: no tapa las líneas
     const tip = await chart.locator('.tip').boundingBox();
@@ -443,7 +443,7 @@ test('flecha en cada tarjeta: si el precio ha subido o bajado en su último camb
   await waitLiveSettled(page);
   await expect(page.locator('.card .trend.up')).toHaveCount(1);
   await expect(page.locator('.card .trend.down')).toHaveCount(1);
-  await expect(page.locator('.card .trend.up')).toHaveAttribute('aria-label', /^Ha subido 2,0 cts\. desde el \d{1,2} \w+ \(antes \d,\d{3} €\)$/);
+  await expect(page.locator('.card .trend.up')).toHaveAttribute('aria-label', /^Ha subido 2,0 cts\. desde el \d{1,2} \w+ \(antes \d,\d{3} €\/L\)$/);
   await expect(page.locator('.card .trend.down')).toHaveAttribute('aria-label', /^Ha bajado 1,5 cts\./);
   // En la ficha se ve en texto
   await page.locator('.card:has(.trend.up)').click();
@@ -661,4 +661,126 @@ test('gasolinera sin ubicar (0,0): «Cómo llegar» busca por la dirección', as
   await page.locator('.card', { hasText: 'Galp' }).filter({ hasText: 'Catalunya' }).click();
   await expect(page.getByRole('link', { name: 'Cómo llegar' }))
     .toHaveAttribute('href', 'https://www.google.com/maps/dir/?api=1&destination=Avinguda%20Catalunya%2C%203%2C%2043002%20Tarragona');
+});
+
+/** Si la cabecera se ha recogido al bajar por la lista, la despliega con su pestaña, como haría la persona. */
+async function mostrarFiltros(page) {
+  const tab = page.locator('#topTab');
+  if (await tab.isVisible() && (await tab.getAttribute('aria-expanded')) === 'false') await tab.click();
+  await expect(page.locator('#favBtn')).toBeVisible();
+}
+
+test.describe('favoritas', () => {
+  test.beforeEach(async ({ page }) => {
+    await mockData(page);
+    await page.goto('/');
+    await waitLiveSettled(page);
+  });
+
+  test('sin favoritas, el filtro explica cómo guardarlas', async ({ page }) => {
+    await mostrarFiltros(page);
+    await page.locator('#favBtn').click();
+    await expect(page.locator('#favBtn')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.card')).toHaveCount(0);
+    await expect(page.locator('#status')).toContainText('Aún no tienes favoritas');
+    await mostrarFiltros(page);
+    await page.locator('#favBtn').click();
+    await expect(page.locator('.card')).toHaveCount(6);
+  });
+
+  test('guardar desde la ficha, verlas con la estrella y que se recuerden al volver', async ({ page }) => {
+    for (const nombre of ['Repsol', 'Petrem']) {
+      await page.locator('.card', { hasText: nombre }).click();
+      const b = page.locator('#dFav');
+      await expect(b).toHaveAttribute('aria-pressed', 'false');
+      await b.click();
+      await expect(b).toHaveAttribute('aria-pressed', 'true');
+      await page.locator('#dClose').click();
+    }
+    // Estrella en las tarjetas guardadas, solo en esas
+    await expect(page.locator('.card .fav-mark')).toHaveCount(2);
+    await expect(page.locator('.card', { hasText: 'Repsol' }).getByRole('img', { name: 'Favorita' })).toBeVisible();
+
+    await mostrarFiltros(page);
+    await page.locator('#favBtn').click();
+    await expect.poll(() => cardNames(page)).toEqual(['Petrem', 'Repsol']);
+    await expect(page.locator('#summary')).toHaveAttribute('aria-label', /en tus favoritas/);
+
+    // Siguen ahí tras recargar
+    await page.reload();
+    await waitLiveSettled(page);
+    await expect(page.locator('.card .fav-mark')).toHaveCount(2);
+    await page.locator('.card', { hasText: 'Repsol' }).click();
+    await expect(page.locator('#dFav')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('quitar una favorita desde la ficha la saca de la lista de favoritas', async ({ page }) => {
+    await page.locator('.card', { hasText: 'Shell' }).click();
+    await page.locator('#dFav').click();
+    await page.locator('#dClose').click();
+    await mostrarFiltros(page);
+    await page.locator('#favBtn').click();
+    await expect(page.locator('.card')).toHaveCount(1);
+    await page.locator('.card').click();
+    await page.locator('#dFav').click();
+    await expect(page.locator('#dFav')).toHaveAttribute('aria-pressed', 'false');
+    await page.locator('#dClose').click();
+    await expect(page.locator('.card')).toHaveCount(0);
+    await expect(page.locator('#status')).toContainText('Aún no tienes favoritas');
+  });
+
+  test('las favoritas se ven aunque estén fuera de la zona elegida; la zona queda en pausa', async ({ page }) => {
+    await page.locator('.card', { hasText: 'Repsol' }).click();
+    await page.locator('#dFav').click();
+    await page.locator('#dClose').click();
+    // Zona: Figueres (Repsol está en Girona)
+    await mostrarFiltros(page);
+    await abrirZona(page);
+    await page.getByLabel('Municipio').selectOption('Figueres');
+    await expect(page.locator('.card', { hasText: 'Repsol' })).toHaveCount(0);
+    await mostrarFiltros(page);
+    await page.locator('#favBtn').click();
+    await expect.poll(() => cardNames(page)).toEqual(['Repsol']);
+    await expect(page.locator('#zonaBtn')).toBeDisabled();
+    // Al quitar el filtro vuelve la zona que había
+    await mostrarFiltros(page);
+    await page.locator('#favBtn').click();
+    await expect(page.locator('#zonaBtn')).toBeEnabled();
+    await expect(page.locator('.card', { hasText: 'Repsol' })).toHaveCount(0);
+  });
+
+  test('con favoritas, el buscador y el combustible siguen funcionando', async ({ page }) => {
+    for (const nombre of ['Repsol', 'Ballenoil']) {
+      await page.locator('.card', { hasText: nombre }).click();
+      await page.locator('#dFav').click();
+      await page.locator('#dClose').click();
+    }
+    await mostrarFiltros(page);
+    await page.locator('#favBtn').click();
+    await expect(page.locator('.card')).toHaveCount(2);
+    await mostrarFiltros(page);
+    await page.locator('#q').fill('repsol');
+    await expect.poll(() => cardNames(page)).toEqual(['Repsol']);
+    await page.locator('#q').fill('shell');
+    await expect(page.locator('#status')).toContainText('Ninguna de tus favoritas');
+  });
+});
+
+test('todos los precios llevan su unidad, €/L', async ({ page }) => {
+  await mockData(page);
+  await page.goto('/');
+  await waitLiveSettled(page);
+  // Resumen y tarjetas
+  for (const v of await page.locator('#summary .stat').filter({ hasNotText: 'Gasolineras' }).locator('.v').allTextContents()) {
+    expect(v).toMatch(/^\d,\d{3} €\/L$/);
+  }
+  for (const p of await page.locator('.card .price').allTextContents()) expect(p).toMatch(/\d,\d{3} €\/L/);
+  // Ficha: precios por combustible, tabla y flecha de cambio
+  await page.locator('.card', { hasText: 'Repsol' }).click();
+  for (const v of await page.locator('#dPrices .stat .v').allTextContents()) expect(v).toMatch(/^\d,\d{3} €\/L$/);
+  await page.locator('.table-view summary').click();
+  for (const c of await page.locator('#dTable td:nth-child(2)').allTextContents()) expect(c).toMatch(/^(\d,\d{3} €\/L|No disponible)$/);
+  await page.locator('#dClose').click();
+  const flecha = page.locator('.card .trend').first();
+  if (await flecha.count()) await expect(flecha).toHaveAttribute('aria-label', /antes \d,\d{3} €\/L/);
 });
