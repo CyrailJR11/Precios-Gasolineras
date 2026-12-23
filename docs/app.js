@@ -1,5 +1,6 @@
 import { API_BASE, API_CCAA, CCAA, PROVINCIAS, FUEL_LABELS, transform, isValidResponse } from './transform.mjs';
 import { comarcaDe } from './comarcas.mjs';
+import { ahorro, precioEfectivo, costeDesvio, mejorDia, DIAS, LITROS_DEFECTO } from './calculos.mjs';
 
 const $ =(s) => document.querySelector(s);
 const FUEL_ORDER = ['g95', 'gA', 'g98', 'gP', 'g95p', 'e10', 'glp', 'hvo', 'gB', 'gnc', 'adb'];
@@ -46,6 +47,8 @@ const state = {
   shown: PAGE,
   // Ver solo las gasolineras guardadas como favoritas (de toda Cataluña)
   soloFavs: false,
+  // Litros que se suelen echar: para «cuánto me ahorro» y para ordenar por lo que compensa
+  litros: [30, 40, 50, 60, 70].includes(store.get('litros', LITROS_DEFECTO)) ? store.get('litros', LITROS_DEFECTO) : LITROS_DEFECTO,
 };
 
 // Favoritas: ids de gasolinera guardados en el dispositivo
@@ -427,8 +430,8 @@ function setZona(change) {
 }
 
 // ---------- Lista ----------
-function filtered() {
-  const { data, fuel, near, pos, radius, q, restricted, soloFavs } = state;
+function filtered(fuel = state.fuel) {
+  const { data, near, pos, radius, q, restricted, soloFavs } = state;
   const { pr, co, mu } = state.zona;
   const nq = norm(q);
   let rows = data.estaciones.filter((s) => s.p[fuel] != null && (restricted || !s.r));
@@ -442,7 +445,12 @@ function filtered() {
   }
   if (nq) rows = rows.filter((s) => norm(`${s.n} ${s.d} ${s.l} ${s.m}`).includes(nq));
   const byPrice = (a, b) => a.p[fuel] - b.p[fuel] || (a.dist ?? 0) - (b.dist ?? 0);
-  rows.sort(near && pos && state.sort === 'dist' ? (a, b) => a.dist - b.dist || a.p[fuel] - b.p[fuel] : byPrice);
+  const cerca = near && pos;
+  if (cerca && state.sort === 'value') {
+    // Lo que compensa: precio + lo que cuesta el desvío de ida y vuelta, repartido entre los litros
+    for (const s of rows) s.ef = precioEfectivo(s.p[fuel], s.dist, state.litros);
+    rows.sort((a, b) => a.ef - b.ef || a.p[fuel] - b.p[fuel]);
+  } else rows.sort(cerca && state.sort === 'dist' ? (a, b) => a.dist - b.dist || a.p[fuel] - b.p[fuel] : byPrice);
   return rows;
 }
 
@@ -456,7 +464,7 @@ function render() {
   const avg = prices.length ? prices.reduce((a, b) => a + b, 0) / prices.length : null;
 
   const scope = state.soloFavs ? 'en tus favoritas' : state.near && state.pos
-    ? (state.radius > 0 ? `a menos de ${state.radius} km` : 'por distancia')
+    ? (state.sort === 'value' ? 'ordenadas por lo que compensa (precio y desvío)' : state.radius > 0 ? `a menos de ${state.radius} km` : 'por distancia')
     : (state.zona.mu || (state.zona.co && state.zona.co !== SIN_COMARCA ? `en la comarca ${state.zona.co}`
       : scopeProv() ? `en la provincia de ${PROVINCIAS[scopeProv()]}` : 'en Cataluña'));
   $('#summary').innerHTML = prices.length ? `
@@ -556,7 +564,9 @@ async function openDetail(id) {
     `<div class="stat" data-k="${esc(k)}"><div class="k">${esc(state.data.fuels[k])}</div><div class="v">${eurL(s.p[k])}</div>${cambioHtml(s, k)}</div>`).join('');
   pintaFav();
   detail.fuel = fuels.includes(state.fuel) ? state.fuel : fuels[0];
-  renderChips($('#dFuelChips'), fuels.map((k) => [k, state.data.fuels[k]]), detail.fuel, (k) => { detail.fuel = k; drawChart(); });
+  renderChips($('#dFuelChips'), fuels.map((k) => [k, state.data.fuels[k]]), detail.fuel, (k) => { detail.fuel = k; pintaAhorro(); drawChart(); });
+  pintaAhorro();
+  $('#dDia').hidden = true;
   $('#chart').innerHTML = '<div class="empty-chart">Cargando histórico…</div>';
   $('#detail').showModal();
 
@@ -572,6 +582,40 @@ async function openDetail(id) {
     detail.hist = {};
   }
   drawChart();
+}
+
+// «Cuánto me ahorro»: llenar aquí frente a la media de las gasolineras de la lista (misma zona o radio)
+function pintaAhorro() {
+  const box = $('#dAhorro');
+  const s = detail.st, k = detail.fuel;
+  const precios = filtered(k).map((x) => x.p[k]);
+  const media = precios.length > 1 ? precios.reduce((a, b) => a + b, 0) / precios.length : null;
+  const e = ahorro(s?.p[k], media, state.litros);
+  const desvio = state.pos && s?.lat != null ? haversine(state.pos, s) : null;
+  if (e == null) { box.hidden = true; return; }
+  box.hidden = false;
+  const euros = (v) => Math.abs(v).toFixed(2).replace('.', ',') + ' €';
+  const resultado = Math.abs(e) < 0.01 ? 'pagas lo mismo que' : e > 0 ? `ahorras <b class="good">${euros(e)}</b> frente a` : `pagas <b class="bad">${euros(e)}</b> más que`;
+  const opciones = [30, 40, 50, 60, 70].map((l) => `<option value="${l}"${l === state.litros ? ' selected' : ''}>${l} L</option>`).join('');
+  box.innerHTML = `<label class="litros"><span class="sr-only">Litros que echas</span><select id="dLitros">${opciones}</select></label>
+    <p>Llenando ${esc(String(state.litros))} L de ${esc(state.data.fuels[k])} aquí ${resultado} la media de la lista (${fmtEurL(media)}).${
+      desvio != null ? ` Ir hasta aquí (${fmtKm(desvio)}) cuesta unos ${euros(costeDesvio(s.p[k], desvio))} de ida y vuelta.` : ''}</p>`;
+  $('#dLitros').addEventListener('change', (ev) => { state.litros = +ev.target.value; store.set('litros', state.litros); pintaAhorro(); if (state.sort === 'value') render(); });
+}
+
+// sábado → sábados, domingo → domingos; los demás no cambian
+const plural = (d) => (/[ao]$/.test(d) ? d + 's' : d);
+
+// «Mejor día para repostar», según el histórico de los últimos 6 meses
+function pintaDia(serie) {
+  const el = $('#dDia');
+  const r = mejorDia(serie);
+  if (!r) { el.hidden = true; return; }
+  el.hidden = false;
+  const cts = (r.diferencia * 100).toFixed(1).replace('.', ',');
+  el.textContent = r.diferencia < 0.001
+    ? 'Su precio no suele cambiar según el día de la semana (últimos 6 meses).'
+    : `Suele estar más barata los ${plural(DIAS[r.mejor])}: ${cts} cts./L menos que los ${plural(DIAS[r.peor])} (media de los últimos 6 meses).`;
 }
 
 // Botón «Guardar en favoritas» de la ficha
@@ -649,6 +693,7 @@ function drawChart() {
   const ref = clip(puentear((avgCache && avgCache[detail.st.pr] && avgCache[detail.st.pr][k]) || []), t0, t1);
   const since = fmtDate(new Date(firstTs * 1000), { day: 'numeric', month: 'long', year: 'numeric' });
 
+  pintaDia(puentear(full));
   if (!st.length) { box.innerHTML = '<div class="empty-chart">Aún no hay histórico para este combustible.</div>'; return; }
 
   const W = Math.max(280, box.clientWidth || 320), H = 220;

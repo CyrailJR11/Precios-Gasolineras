@@ -293,6 +293,8 @@ test.describe('ficha de gasolinera', () => {
       await expect(chart.locator('svg path.line:not(.ref)')).toHaveAttribute('d', /^M/);
     }
 
+    // La caja de «cuánto me ahorro» empuja el gráfico hacia abajo: se lleva a la vista antes de pasar el dedo
+    await chart.locator('svg').scrollIntoViewIfNeeded();
     const box = await chart.locator('svg').boundingBox();
     await page.mouse.move(box.x + box.width * 0.6, box.y + box.height / 2);
     await expect(chart.locator('.tip')).toBeVisible();
@@ -803,3 +805,73 @@ for (const scheme of ['light', 'dark']) {
     if (await sube.count()) expect((await estilo(sube)).color).toBe(scheme === 'light' ? 'rgb(220, 38, 38)' : 'rgb(255, 77, 77)');
   });
 }
+
+test.describe('ahorro, lo que compensa y mejor día', () => {
+  test('la ficha dice cuánto te ahorras llenando y recuerda los litros elegidos', async ({ page }) => {
+    await mockData(page);
+    await page.goto('/');
+    await waitLiveSettled(page);
+    // La más barata de la lista siempre ahorra frente a la media
+    await page.locator('.card').first().click();
+    const caja = page.locator('#dAhorro');
+    await expect(caja).toBeVisible();
+    await expect(caja).toContainText(/Llenando 50 L de .+ aquí ahorras \d+,\d{2} € frente a la media de la lista \(\d,\d{3} €\/L\)\./);
+    const a50 = Number((await caja.locator('b').innerText()).replace(/[^\d,]/g, '').replace(',', '.'));
+    await caja.getByLabel('Litros que echas').selectOption('30');
+    await expect(caja).toContainText('Llenando 30 L');
+    const a30 = Number((await caja.locator('b').innerText()).replace(/[^\d,]/g, '').replace(',', '.'));
+    expect(Math.abs(a30 - a50 * 30 / 50)).toBeLessThanOrEqual(0.011);
+    // Se recuerda al volver a abrir otra ficha
+    await page.locator('#dClose').click();
+    await page.locator('.card').last().click();
+    await expect(page.locator('#dAhorro')).toContainText('Llenando 30 L');
+    // La más cara de la lista paga de más
+    await expect(page.locator('#dAhorro')).toContainText(/pagas \d+,\d{2} € más que la media/);
+  });
+
+  test('cerca de mí: «Lo que compensa» suma el desvío y la ficha dice lo que cuesta ir', async ({ page, context }) => {
+    await context.grantPermissions(['geolocation']);
+    await context.setGeolocation(GIRONA);
+    await mockData(page);
+    await page.goto('/');
+    await waitLiveSettled(page);
+    await page.getByRole('button', { name: 'Cerca de mí' }).click();
+    await page.getByLabel('Radio').selectOption('50');
+    await page.getByLabel('Ordenar por').selectOption('value');
+    await expect(page.locator('#summary')).toHaveAttribute('aria-label', /ordenadas por lo que compensa/);
+    // El orden coincide con precio × (1 + litros del desvío / 50 L), a 6 L/100 km
+    const filas = await page.locator('.card').evaluateAll((cs) => cs.map((c) => ({
+      p: Number(c.querySelector('.price .v').textContent.replace(',', '.')),
+      km: (() => { const m = c.querySelector('.meta').textContent.match(/([\d,]+) (k?m)/); return m ? Number(m[1].replace(',', '.')) / (m[2] === 'm' ? 1000 : 1) : Infinity; })(),
+    })));
+    const ef = filas.map((f) => f.p * (1 + (2 * f.km * 6) / 100 / 50));
+    for (let i = 1; i < ef.length; i++) expect(ef[i]).toBeGreaterThanOrEqual(ef[i - 1] - 0.0005);
+    await page.locator('.card').first().click();
+    await expect(page.locator('#dAhorro')).toContainText(/Ir hasta aquí \([\d,]+ k?m\) cuesta unos \d+,\d{2} € de ida y vuelta\./);
+  });
+
+  test('mejor día para repostar, según 6 meses de histórico', async ({ page }) => {
+    await mockData(page);
+    // Histórico de 30 semanas que baja cada martes y vuelve a subir el miércoles
+    await page.route('**/data/h/*.json*', (route) => {
+      const DIA = 86400, now = Math.floor(Date.now() / 1000);
+      const lunes = Math.floor((now - 30 * 7 * DIA) / (7 * DIA)) * 7 * DIA + 4 * DIA; // 1/1/1970 fue jueves
+      const serie = [];
+      for (let t = lunes; t < now; t += 7 * DIA) serie.push([t, 1.45], [t + DIA, 1.40], [t + 2 * DIA, 1.45]);
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ g95: serie, gA: serie }) });
+    });
+    await page.goto('/');
+    await waitLiveSettled(page);
+    await page.locator('.card').first().click();
+    await expect(page.locator('#dDia')).toHaveText(/^Suele estar más barata los martes: 5,0 cts\.\/L menos que los [^ ]+ \(media de los últimos 6 meses\)\.$/);
+  });
+
+  test('con poco histórico no se inventa el mejor día', async ({ page }) => {
+    await mockData(page);
+    await page.goto('/');
+    await waitLiveSettled(page);
+    await page.locator('.card').first().click();
+    await expect(page.locator('#chart svg')).toBeVisible();
+    await expect(page.locator('#dDia')).toBeHidden();
+  });
+});
