@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { appendFile } from 'node:fs/promises';
 
+import { proxyDesdeEntorno } from './fuentes.mjs';
 import { run as vigilar, REPO, SITE } from './vigilar.mjs';
 
 export const TITULO = 'Informe diario';
@@ -88,21 +89,27 @@ export async function origenActual({ fetchImpl, site, now }) {
   }
 }
 
+/**
+ * Día del que habla el informe. GitHub lanza las tareas programadas con horas de retraso, a veces ya de
+ * madrugada: entonces el resumen sigue siendo del día que acaba de terminar.
+ */
+export const diaDelInforme = (now, programado) => (programado ? new Date(now - 12 * 3600_000) : now);
+
 const CONTRATO = {
-  success: { ok: true, texto: 'correctas: la API del Ministerio mantiene su formato' },
+  success: { ok: true, texto: 'correctas: la API del Ministerio mantiene su formato (el servicio histórico y el permiso CORS solo se pueden probar desde España)' },
   failure: { ok: false, texto: 'fallan: la API del Ministerio no responde o ha cambiado de formato' },
 };
 
-export function componer({ now, vigilancia, contrato, tareas, origen, dueno }) {
+export function componer({ now, dia = now, vigilancia, contrato, tareas, origen, dueno }) {
   const contratoInfo = contrato ? CONTRATO[contrato] || { ok: false, texto: `sin resultado (${contrato})` } : null;
   const fallosTareas = tareas.reduce((n, t) => n + t.fallos.length, 0);
   const problemas = vigilancia.results.filter((r) => !r.ok).length + (contratoInfo && !contratoInfo.ok ? 1 : 0) + (fallosTareas ? 1 : 0);
   const ok = problemas === 0;
 
-  const titulo = `${TITULO} · ${fecha(now)} · ${ok ? '✅ Todo bien' : `❌ ${problemas} ${problemas === 1 ? 'aviso' : 'avisos'}`}`;
+  const titulo = `${TITULO} · ${fecha(dia)} · ${ok ? '✅ Todo bien' : `❌ ${problemas} ${problemas === 1 ? 'aviso' : 'avisos'}`}`;
   const l = [];
-  l.push(`@${dueno} este es el resumen del día (${fecha(now)}, ${hora(now)} hora de Girona).`, '');
-  l.push(ok ? '**Todo ha funcionado bien hoy.**' : '**Hay cosas que revisar.** Los detalles están abajo.', '');
+  l.push(`@${dueno} este es el resumen del ${fecha(dia)} (comprobado ${fecha(now) === fecha(dia) ? '' : `el ${fecha(now)} `}a las ${hora(now)}, hora de Girona).`, '');
+  l.push(ok ? '**Todo ha funcionado bien.**' : '**Hay cosas que revisar.** Los detalles están abajo.', '');
 
   l.push('### Estado ahora', '', '| Comprobación | Estado | Detalle |', '|---|---|---|');
   for (const r of vigilancia.results) l.push(`| ${r.name} | ${r.ok ? '✅' : '❌'} | ${celda(r.detail)} |`);
@@ -154,7 +161,7 @@ export async function main({
   if (!token) throw new Error('Falta GITHUB_TOKEN para leer las tareas y publicar el informe');
   const dueno = repo.split('/')[0];
 
-  const vigilancia = await vigilarImpl({ fetchImpl, site, repo, token, now });
+  const vigilancia = await vigilarImpl({ fetchImpl, site, repo, token, now, proxy: proxyDesdeEntorno(env) });
   let tareas;
   try {
     tareas = resumirEjecuciones(await ejecucionesDelDia({ fetchImpl, repo, token, desde: new Date(now - 24 * 3600_000) }));
@@ -162,7 +169,7 @@ export async function main({
     tareas = [{ nombre: `No se han podido leer las tareas (${e.message})`, total: 0, bien: 0, fallos: [], enCurso: 0 }];
   }
   const origen = await origenActual({ fetchImpl, site, now });
-  const informe = componer({ now, vigilancia, contrato: env.CONTRATO || null, tareas, origen, dueno });
+  const informe = componer({ now, dia: diaDelInforme(now, env.GITHUB_EVENT_NAME === 'schedule'), vigilancia, contrato: env.CONTRATO || null, tareas, origen, dueno });
   log.log(`# ${informe.titulo}\n\n${informe.cuerpo}`);
   if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY, `# ${informe.titulo}\n\n${informe.cuerpo}`);
   if (env.PUBLICAR === '0') return { ...informe, issue: null };

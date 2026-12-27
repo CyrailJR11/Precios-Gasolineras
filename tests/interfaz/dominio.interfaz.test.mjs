@@ -74,6 +74,14 @@ test('Gasolinera: último cambio de precio, distancia, búsqueda y enlace a Maps
   assert.match(new Gasolinera(datos[3]).urlMapa(), /destination=Pol%C3%ADgon%2C%2017005%20Girona$/, 'sin coordenadas, por la dirección');
 });
 
+test('Gasolinera.coincideCon: todas las palabras, en cualquier orden y con cualquier apóstrofo', () => {
+  const seu = new Gasolinera({ ...datos[0], n: 'Repsol', d: 'Avinguda Valls', m: "Seu d'Urgell (La)", l: "Seu d'Urgell (La)" });
+  const hosp = new Gasolinera({ ...datos[0], n: 'Cepsa', m: "Hospitalet de Llobregat (L')", l: '' });
+  for (const q of ["la seu d'urgell", 'la seu d’urgell', 'seu urgell', 'urgell repsol', 'REPSOL, Valls', '  ']) assert.equal(seu.coincideCon(q), true, q);
+  for (const q of ['l’hospitalet', "L'Hospitalet de Llobregat"]) assert.equal(hosp.coincideCon(q), true, q);
+  assert.equal(seu.coincideCon('repsol girona'), false, 'falta una palabra');
+});
+
 test('haversine: Girona–Barcelona son unos 85 km en línea recta', () => {
   const km = haversine(GIRONA, { lat: 41.3874, lon: 2.1686 });
   assert.ok(km > 80 && km < 90, `${km}`);

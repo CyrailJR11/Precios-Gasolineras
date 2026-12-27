@@ -15,6 +15,9 @@ export const dayKey = (d) => d.toLocaleDateString('es-ES', { timeZone: TZ });
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const norm = (s) => String(s || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
+/** Texto en palabras para buscar. Los apóstrofos (también el curvo del iPhone), comas y paréntesis separan. */
+export const palabras = (s) => norm(s).split(/[\s'’‘ʼ´`,;()]+/u).filter(Boolean);
+
 /** "hoy a las 22:28", "ayer a las 22:28" o "el 16 nov a las 22:28" (siempre hora de Girona) */
 export function fmtWhen(date, ahora = new Date()) {
   const hhmm = fmtDate(date, { hour: '2-digit', minute: '2-digit' });

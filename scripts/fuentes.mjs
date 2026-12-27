@@ -45,6 +45,41 @@ export function isMinisterioCaido(err) {
   return err instanceof TypeError && /fetch failed/i.test(err.message);
 }
 
+/**
+ * Puente al Ministerio a través del Worker de Cloudflare (que se ejecuta en Madrid), para cuando
+ * GitHub no llega al Ministerio desde fuera de España. Se activa con los secretos
+ * MINISTERIO_PROXY_URL (p. ej. https://gasolina-girona-cron.<cuenta>.workers.dev) y MINISTERIO_PROXY_TOKEN.
+ */
+export function proxyDesdeEntorno(env = process.env) {
+  const url = (env.MINISTERIO_PROXY_URL || '').trim().replace(/\/+$/, '');
+  const token = (env.MINISTERIO_PROXY_TOKEN || '').trim();
+  return /^https:\/\//.test(url) && token ? { url, token } : null;
+}
+
+/**
+ * Pide una ruta al Ministerio directamente y, si no se llega (red cortada, espera agotada o error 5xx),
+ * a través del puente. Lo usan la vigilancia y las pruebas de contrato, que se ejecutan en GitHub.
+ * @param pedir  (url, cabeceras) => Promise<Response>
+ * @returns {{ res: Response, via: 'directo' | 'cloudflare' }}
+ */
+export async function pedirConPuente({ url, ruta, proxy, pedir }) {
+  let fallo;
+  try {
+    const res = await pedir(url, {});
+    if (res.status < 500 || !proxy) return { res, via: 'directo' };
+    fallo = `HTTP ${res.status}`;
+  } catch (e) {
+    if (!proxy) throw e;
+    fallo = e.message;
+  }
+  try {
+    const res = await pedir(`${proxy.url}/ministerio/${ruta}`, { Authorization: `Bearer ${proxy.token}` });
+    return { res, via: 'cloudflare' };
+  } catch (e) {
+    throw new Error(`no se llega al Ministerio directamente (${fallo}) ni por el puente de Cloudflare (${e.message})`);
+  }
+}
+
 export class FuentePrecios {
   #fetchImpl; #log;
 

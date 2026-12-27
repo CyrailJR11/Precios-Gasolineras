@@ -18,10 +18,11 @@ import { API_CCAA, CCAA, FUELS, FUEL_LABELS, parseFechaMinisterio } from '../doc
 import { RESPALDO_ATRIBUCION, RESPALDO_NOMBRE, RESPALDO_WEB } from './respaldo.mjs';
 import {
   CadenaOficial, FuenteMinisterio, FuentePreciosGasolina, FuentePuenteCloudflare, isMinisterioCaido,
+  proxyDesdeEntorno,
 } from './fuentes.mjs';
 
 // Siguen exportándose desde aquí para quien ya los usa
-export { fetchWithRetry, isMinisterioCaido } from './fuentes.mjs';
+export { fetchWithRetry, isMinisterioCaido, proxyDesdeEntorno } from './fuentes.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const AVG_KEEP_DAYS = 400;
@@ -154,17 +155,6 @@ export function mergeMasReciente(previas, nuevas) {
     }),
     ...[...previas.values()].filter((s) => !ids.has(String(s.id))),
   ];
-}
-
-/**
- * Puente al Ministerio a través del Worker de Cloudflare (que se ejecuta en Madrid), para cuando
- * GitHub no llega al Ministerio desde fuera de España. Se activa con los secretos
- * MINISTERIO_PROXY_URL (p. ej. https://gasolina-girona-cron.<cuenta>.workers.dev) y MINISTERIO_PROXY_TOKEN.
- */
-export function proxyDesdeEntorno(env = process.env) {
-  const url = (env.MINISTERIO_PROXY_URL || '').trim().replace(/\/+$/, '');
-  const token = (env.MINISTERIO_PROXY_TOKEN || '').trim();
-  return /^https:\/\//.test(url) && token ? { url, token } : null;
 }
 
 /** Ejecuta una recogida completa. Todo es inyectable para poder probarlo. */

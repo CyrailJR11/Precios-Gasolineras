@@ -15,6 +15,7 @@
     "test:arquitectura": "node --test \"tests/arquitectura/*.test.mjs\"",
     "test:interfaz": "node --test \"tests/interfaz/*.test.mjs\"",
     "test:contract": "node --test \"tests/contract/*.test.mjs\"",
+    "test:contract:puente": "node --test tests/contract/ministerio.contract.test.mjs tests/contract/cataluna.contract.test.mjs",
     "test:e2e": "playwright test"
   },
   "devDependencies": {

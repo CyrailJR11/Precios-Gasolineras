@@ -62,6 +62,29 @@ test.describe('carga de datos y barra de origen', () => {
     await expect(page.locator('.card .price .v').first()).toHaveText('1,199');
   });
 
+  test('si ya había directo y la consulta siguiente falla, lo dice y al reintentar vuelve', async ({ page }) => {
+    let ok = true;
+    await mockData(page, { live: (route) => (ok
+      ? route.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(RAW) })
+      : route.abort('failed')) });
+    await page.goto('/');
+    await waitLiveSettled(page);
+    const src = page.locator('#source');
+    await expect(src).toHaveAttribute('data-kind', 'live');
+
+    ok = false;
+    await src.click();
+    await expect(src).toHaveAttribute('data-kind', 'error');
+    await expect(src.locator('.src-sub')).toHaveText('Ministerio · ahora no responde, toca para reintentar');
+    // Los precios en directo que ya tenía se siguen viendo
+    await expect(page.locator('.card .price .v').first()).toHaveText('1,199');
+
+    ok = true;
+    await src.click();
+    await expect(src).toHaveAttribute('data-kind', 'live');
+    await expect(src.locator('.src-sub')).toHaveText('En directo del Ministerio');
+  });
+
   test('sin copia horaria, funciona solo con el directo', async ({ page }) => {
     await mockData(page, { snap: 'fail' });
     await page.goto('/');
@@ -198,6 +221,11 @@ test.describe('filtros', () => {
     await expect(page.locator('.card')).toHaveCount(1);
     await q.fill('dali');
     await expect.poll(() => cardNames(page)).toEqual(['Shell']);
+    // Varias palabras en cualquier orden, y el apóstrofo curvo que escribe el iPhone
+    await q.fill('girona repsol');
+    await expect.poll(() => cardNames(page)).toEqual(['Repsol']);
+    await q.fill('girona zzzz');
+    await expect(page.locator('.card')).toHaveCount(0);
     await q.fill('zzzz');
     await expect(page.locator('.card')).toHaveCount(0);
     await q.fill('');
@@ -245,6 +273,49 @@ test.describe('cerca de mí', () => {
     await page.getByRole('button', { name: 'Cerca de mí' }).click();
     for (const z of ['Provincia', 'Comarca', 'Municipio']) await expect(page.getByLabel(z, { exact: true })).toBeEnabled();
     await expect(page.locator('#nearControls')).toBeHidden();
+  });
+
+  test('al volver a activarlo usa la ubicación nueva, no la de la primera vez', async ({ page, context }) => {
+    await context.grantPermissions(['geolocation']);
+    await context.setGeolocation(GIRONA);
+    await mockData(page);
+    await page.goto('/');
+    await waitLiveSettled(page);
+    const btn = page.getByRole('button', { name: 'Cerca de mí' });
+    await btn.click();
+    await expect.poll(() => cardNames(page)).toEqual(['Petrem', 'Ballenoil', 'Repsol']);
+    await btn.click();
+    await expect(page.locator('.card')).toHaveCount(6);
+
+    await context.setGeolocation({ latitude: 42.2667, longitude: 2.9611 }); // Figueres
+    await btn.click();
+    await expect.poll(() => cardNames(page)).toEqual(['Cooperativa Agrícola', 'Shell']);
+  });
+
+  test('al volver a la app con «Cerca de mí» activo se actualiza; si falla, sigue con la última y lo dice', async ({ page }) => {
+    await page.addInitScript(() => {
+      window.__pos = { latitude: 41.9794, longitude: 2.8214 };
+      navigator.geolocation.getCurrentPosition = (ok, ko) => setTimeout(() => (window.__pos
+        ? ok({ coords: window.__pos }) : ko({ code: 3, message: 'timeout' })), 20);
+    });
+    await mockData(page);
+    await page.goto('/');
+    await waitLiveSettled(page);
+    const volver = (pos) => page.evaluate((p) => { window.__pos = p; document.dispatchEvent(new Event('visibilitychange')); }, pos);
+    await page.getByRole('button', { name: 'Cerca de mí' }).click();
+    await expect.poll(() => cardNames(page)).toEqual(['Petrem', 'Ballenoil', 'Repsol']);
+
+    await volver({ latitude: 42.2667, longitude: 2.9611 });
+    await expect.poll(() => cardNames(page)).toEqual(['Cooperativa Agrícola', 'Shell']);
+
+    await volver(null);
+    await expect(page.locator('#status')).toContainText('No se ha podido actualizar tu ubicación');
+    await expect(page.getByRole('button', { name: 'Cerca de mí' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.card')).toHaveCount(2);
+
+    await volver({ latitude: 41.9794, longitude: 2.8214 });
+    await expect(page.locator('#status')).toHaveText('');
+    await expect.poll(() => cardNames(page)).toEqual(['Petrem', 'Ballenoil', 'Repsol']);
   });
 
   test('sin permiso de ubicación, explica qué pasa y no se queda bloqueado', async ({ page, context }) => {
@@ -309,6 +380,26 @@ test.describe('ficha de gasolinera', () => {
     // Cambiar de combustible en el gráfico
     await page.locator('#dFuelChips').getByRole('radio', { name: 'Diésel', exact: true }).click();
     await expect(page.locator('#dFuelChips').getByRole('radio', { name: 'Diésel', exact: true })).toHaveAttribute('aria-checked', 'true');
+  });
+
+  test('si el histórico de una ficha falla tarde, no borra el de la que está abierta', async ({ page }) => {
+    await page.locator('#dClose').click();
+    let fallar;
+    const espera = new Promise((r) => { fallar = r; });
+    const id = await page.locator('.card', { hasText: 'Shell' }).getAttribute('data-id');
+    await page.route(`**/data/h/${id}.json*`, async (route) => { await espera; await route.abort('failed'); });
+    await page.locator('.card', { hasText: 'Shell' }).click();
+    await page.locator('#dClose').click();
+    await page.locator('.card', { hasText: 'Repsol' }).click();
+    // Sin histórico, la tabla se quedaría solo con el precio de hoy
+    const filas = page.locator('#dTable tr');
+    await expect.poll(() => filas.count()).toBeGreaterThan(5);
+    const antes = await filas.count();
+    const fallo = page.waitForEvent('requestfailed', (r) => r.url().includes(`/h/${id}.json`));
+    fallar();
+    await fallo;
+    await page.waitForTimeout(100);
+    expect(await filas.count()).toBe(antes);
   });
 
   test('tabla de cambios de precio como alternativa al gráfico', async ({ page }) => {

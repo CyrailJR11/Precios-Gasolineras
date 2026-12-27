@@ -501,6 +501,12 @@ body { padding-top: var(--top-h, 268px); }
 /* En el resumen el número y «€/L» van en una sola línea dentro del cartel */
 .summary .stat:nth-child(1) .v { white-space: nowrap; padding: 1px 5px; max-width: 100%; box-sizing: border-box; }
 @media (max-width: 400px) { .summary .stat:nth-child(1) .v .u { font-size: 10px; } }
+/* En los móviles más estrechos, algo más pequeño para que «€/L» quepa en su recuadro */
+@media (max-width: 359px) {
+  .summary .stat { padding: 8px 7px; }
+  .summary .stat .v { font-size: 17px; white-space: nowrap; }
+  .summary .stat .v .u { font-size: 10px; }
+}
 
 .trend.up { background: color-mix(in srgb, var(--up) 22%, transparent); color: var(--up); }
 .trend.up svg { stroke-width: 2.6; }

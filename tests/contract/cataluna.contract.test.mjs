@@ -3,18 +3,17 @@
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { API_CCAA, CCAA, PROVINCIAS, transform, isValidResponse, parseFechaMinisterio } from '../../docs/transform.mjs';
+import { pedirMinisterio } from './pedir.mjs';
 
 let res, raw;
 
 before(async () => {
-  res = await fetch(API_CCAA + CCAA, { headers: { Origin: 'https://cyrailjr11.github.io' }, signal: AbortSignal.timeout(90000) });
+  res = await pedirMinisterio(API_CCAA + CCAA, `FiltroCCAA/${CCAA}`, 90000);
   raw = await res.clone().json();
 });
 
-test('Cataluña: responde 200 con JSON y permite llamadas desde el navegador (CORS)', () => {
+test('Cataluña: responde 200 con JSON y fecha válida', () => {
   assert.equal(res.status, 200);
-  const allow = res.headers.get('access-control-allow-origin');
-  assert.ok(allow === '*' || allow === 'https://cyrailjr11.github.io', `Access-Control-Allow-Origin: ${allow}`);
   assert.ok(isValidResponse(raw));
   assert.ok(parseFechaMinisterio(raw.Fecha), `Fecha inesperada: ${raw.Fecha}`);
 });

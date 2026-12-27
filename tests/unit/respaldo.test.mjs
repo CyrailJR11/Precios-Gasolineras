@@ -35,6 +35,13 @@ test('conserva los datos descriptivos de la última copia del Ministerio y coge 
   assert.deepEqual(estaciones[0], { ...prev, p: { g95: 1.399, gA: 1.649 } });
 });
 
+test('un «-» como nombre, en el CSV o en la última copia, se enseña como «Sin rótulo»', () => {
+  const fila = '396,-,,Calle,Gelida,Barcelona,08,Cataluña,41.4,1.8,1.399,,1.649,,,,no,u,,,,,,';
+  for (const previas of [new Map(), new Map([['396', { id: '396', n: '-', p: {} }]])]) {
+    assert.equal(parseRespaldo(csv([fila]), previas, { minEstaciones: 1 }).estaciones[0].n, 'Sin rótulo');
+  }
+});
+
 test('rechaza un CSV con otro formato, sin fecha o con muy pocas gasolineras', () => {
   assert.throws(() => parseRespaldo('id,nombre\n1,x\n'), /columnas esperadas/);
   assert.throws(() => parseRespaldo(csv(['396,X,,Calle,Gelida,Barcelona,08,Cataluña,41.4,1.8,1.399,,1.649,,,,no,u,,,,,,'], '# sin fecha'), new Map(), { minEstaciones: 1 }), /cuándo se actualizó/);
