@@ -3,23 +3,19 @@
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { API_BASE, FUELS, transform, isValidResponse, parseFechaMinisterio } from '../../docs/transform.mjs';
+import { pedirMinisterio } from './pedir.mjs';
 
 const URL_GIRONA = API_BASE + '17';
 let res, raw;
 
 before(async () => {
-  res = await fetch(URL_GIRONA, { headers: { Origin: 'https://cyrailjr11.github.io' }, signal: AbortSignal.timeout(60000) });
+  res = await pedirMinisterio(URL_GIRONA, 'FiltroProvincia/17', 60000);
   raw = await res.clone().json();
 });
 
 test('responde 200 con JSON', () => {
   assert.equal(res.status, 200);
   assert.match(res.headers.get('content-type') || '', /application\/json/);
-});
-
-test('permite llamadas desde el navegador (CORS), necesario para el modo en directo', () => {
-  const allow = res.headers.get('access-control-allow-origin');
-  assert.ok(allow === '*' || allow === 'https://cyrailjr11.github.io', `Access-Control-Allow-Origin: ${allow}`);
 });
 
 test('estructura: Fecha con formato dd/mm/aaaa hh:mm:ss y lista de estaciones', () => {

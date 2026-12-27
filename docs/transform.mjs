@@ -55,6 +55,12 @@ export function parseFechaMinisterio(f) {
   return m ? `${m[3]}-${m[2]}-${m[1]}T${m[4]}:${m[5]}:${m[6]}` : null;
 }
 
+/** Nombre para enseñar: si el rótulo viene vacío, con un guion o «(Sin rótulo)», siempre «Sin rótulo». */
+export function nombreRotulo(n) {
+  const t = String(n || '').trim();
+  return !/[\p{L}\p{N}]/u.test(t) || /^\(?\s*sin\s+(r[oó]tulo|asignar)\s*\)?$/iu.test(t) ? 'Sin rótulo' : t;
+}
+
 export function transform(raw) {
   return raw.ListaEESSPrecio.map((e) => {
     // Alguna estación llega con coordenadas 0,0 (sin ubicar): se tratan como desconocidas
@@ -67,7 +73,7 @@ export function transform(raw) {
     }
     return {
       id: e['IDEESS'],
-      n: titleCase(e['Rótulo']) || 'Sin rótulo',
+      n: nombreRotulo(titleCase(e['Rótulo'])),
       d: titleCase(e['Dirección']),
       m: e['Municipio'],
       l: titleCase(e['Localidad']),

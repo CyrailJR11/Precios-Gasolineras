@@ -56,7 +56,8 @@ FuentePrecios (abstracta)            obtener() → { estaciones, fechaDatos }
 | `npm run test:integration` | El recolector y el servidor local con ficheros y HTTP de verdad. |
 | `npm run test:arquitectura` | Las capas: el modelo no toca el DOM, la web no importa del recolector, nada se carga de fuera y no hay ciclos. También la POO: las clases abstractas no se pueden crear, las subclases implementan lo suyo y los datos son privados. |
 | `npm run test:interfaz` | El contrato público de cada clase. También las API HTTP: el Worker, el servidor local y los ficheros `latest.json`, `avg.json` y `h/<id>.json` que lee la web. |
-| `npm run test:contract` | La API real del Ministerio, que es la que usa el informe diario. |
+| `npm run test:contract` | La API real del Ministerio, entera. Hay que lanzarla desde España: incluye el permiso CORS y el servicio histórico. |
+| `npm run test:contract:puente` | El formato de la API, también a través del puente de Cloudflare. Es la que usa el informe diario, porque GitHub no llega directamente. |
 | `npm run test:e2e` | La web en Android y en iPhone: flujos, seguridad, accesibilidad y diseño. |
 
 `npm test` lanza las cuatro primeras.

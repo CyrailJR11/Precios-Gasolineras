@@ -39,7 +39,11 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - run: npm run test:contract
+      # Por el puente de Cloudflare: GitHub no llega directamente al Ministerio (ver informe-diario.yml)
+      - run: npm run test:contract:puente
+        env:
+          MINISTERIO_PROXY_URL: ${{ secrets.MINISTERIO_PROXY_URL }}
+          MINISTERIO_PROXY_TOKEN: ${{ secrets.MINISTERIO_PROXY_TOKEN }}
 
   e2e:
     name: E2E móvil (Android e iPhone), accesibilidad y offline

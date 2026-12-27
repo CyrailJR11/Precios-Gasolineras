@@ -157,3 +157,35 @@ test('checkDatos: con el respaldo (preciosgasolina.es) se admiten datos de hasta
   assert.equal((await checkDatos(opts(conOrigen('preciosgasolina', 1000)))).ok, false);
   assert.equal((await checkDatos(opts(conOrigen('ministerio', 600)))).ok, false);
 });
+
+const PROXY = { url: 'https://puente.example', token: 'secreto' };
+
+test('si GitHub no llega al Ministerio, pregunta por el puente y dice que el CORS no se ha comprobado', async () => {
+  for (const caida of [new TypeError('fetch failed'), res(503, '')]) {
+    const f = fakeFetch({ [API]: caida, 'puente.example': res(200, RAW) });
+    const r = await checkMinisterio(opts(f, { proxy: PROXY }));
+    assert.equal(r.ok, true, r.detail);
+    assert.match(r.detail, /puente de Cloudflare/);
+    assert.match(r.detail, /CORS\) no se puede comprobar/);
+    const c = f.calls.find((c) => c.url.includes('puente.example'));
+    assert.equal(c.url, 'https://puente.example/ministerio/FiltroCCAA/09');
+    assert.equal(c.opts.headers.Authorization, 'Bearer secreto');
+    assert.ok(f.calls.filter((c) => c.url === API).every((c) => !c.opts.headers.Authorization), 'el token no va al Ministerio');
+  }
+});
+
+test('con puente: si el directo responde no lo usa, y si el puente tampoco llega o trae datos vacíos, avisa', async () => {
+  const bien = fakeFetch();
+  assert.match((await checkMinisterio(opts(bien, { proxy: PROXY }))).detail, /CORS correcto/);
+  assert.equal(bien.calls.length, 1);
+  for (const puente of [res(504, ''), res(401, ''), res(200, { ListaEESSPrecio: [] })]) {
+    const r = await checkMinisterio(opts(fakeFetch({ [API]: new TypeError('fetch failed'), 'puente.example': puente }), { proxy: PROXY }));
+    assert.equal(r.ok, false);
+  }
+  const dos = await run(opts(fakeFetch({ [API]: new TypeError('fetch failed'), 'puente.example': new Error('ECONNRESET') }), { proxy: PROXY }));
+  assert.equal(dos.results[3].ok, false);
+  assert.match(dos.results[3].detail, /fetch failed.*ECONNRESET/);
+  assert.doesNotMatch(dos.results[3].detail, /secreto|puente\.example/, 'el informe es público: sin token ni dirección');
+  // Un cambio en el permiso CORS del Ministerio se sigue avisando cuando se llega directamente
+  assert.equal((await checkMinisterio(opts(fakeFetch({ [API]: res(200, RAW, {}) }), { proxy: PROXY }))).ok, false);
+});

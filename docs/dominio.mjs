@@ -9,7 +9,7 @@
 //   la media y el podio.
 
 import { precioEfectivo, LITROS_DEFECTO } from './calculos.mjs';
-import { norm } from './formato.mjs';
+import { palabras } from './formato.mjs';
 
 /** Distancia en km entre dos puntos { lat, lon } (fórmula del semiverseno) */
 export function haversine(a, b) {
@@ -90,10 +90,13 @@ export class Gasolinera {
   /** La misma gasolinera con la distancia al usuario (no cambia la original) */
   conDistancia(km) { return new Gasolinera(this.#datos, km); }
 
-  /** ¿Su nombre, dirección, localidad o municipio contienen el texto? (sin tildes ni mayúsculas) */
+  /**
+   * ¿Aparecen todas las palabras del texto en su nombre, dirección, localidad o municipio? Da igual el
+   * orden, las tildes y las mayúsculas: «la seu d'urgell» encuentra «Seu d'Urgell (La)».
+   */
   coincideCon(texto) {
-    const q = norm(texto);
-    return !q || norm(`${this.nombre} ${this.direccion} ${this.localidad} ${this.municipio}`).includes(q);
+    const donde = palabras(`${this.nombre} ${this.direccion} ${this.localidad} ${this.municipio}`).join(' ');
+    return palabras(texto).every((p) => donde.includes(p));
   }
 
   /** Enlace a Google Maps para llegar; sin coordenadas se busca por la dirección */

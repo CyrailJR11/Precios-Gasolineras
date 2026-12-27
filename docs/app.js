@@ -151,15 +151,16 @@ function renderSource() {
     sub = loading ? '' : 'No se ha podido conectar · Toca para reintentar';
   } else {
     const at = d.at;
-    kind = d.live ? 'live' : meta.liveError ? 'error' : 'saved';
+    // Si la última consulta ha fallado se avisa siempre, aunque ya hubiera precios en directo de antes
+    kind = meta.liveError ? 'error' : d.live ? 'live' : 'saved';
     // Una sola línea en el móvil: la fecha ya dice lo viejos que son los precios
     main = `Actualizado ${fmtWhen(at)}`;
     // Primero de dónde salen los precios y luego qué pasa con el Ministerio
-    const origin = d.live ? 'En directo del Ministerio' : d.respaldo ? 'Desde preciosgasolina.es' : 'Copia del Ministerio';
+    const origin = d.live ? (meta.liveError && !loading ? 'Ministerio' : 'En directo del Ministerio') : d.respaldo ? 'Desde preciosgasolina.es' : 'Copia del Ministerio';
     let extra;
     if (loading) extra = 'consultando al Ministerio…';
-    else if (d.live) extra = '';
     else if (meta.liveError) extra = d.respaldo ? 'el Ministerio no responde, toca para reintentar' : 'ahora no responde, toca para reintentar';
+    else if (d.live) extra = '';
     else extra = 'toca para ver en directo';
     sub = extra ? `${origin} · ${extra}` : origin;
   }
@@ -433,7 +434,7 @@ function render() {
   vistas.resumen.pintar({ seleccion: sel, etiqueta: `${nombre} ${scope}` });
   vistas.podio.pintar({ seleccion: sel, nombreCombustible: nombre, litros: state.litros });
 
-  $('#status').textContent = sel.length ? '' : (state.soloFavs
+  $('#status').textContent = sel.length ? (state.near && state.posAntigua ? POS_ANTIGUA : '') : (state.soloFavs
     ? (favs.size ? 'Ninguna de tus favoritas tiene este combustible o coincide con la búsqueda.'
       : 'Aún no tienes favoritas. Abre una gasolinera y toca la estrella «Favorita».')
     : state.near && !state.pos
@@ -444,6 +445,8 @@ function render() {
 }
 
 // ---------- Cerca de mí ----------
+const POS_ANTIGUA = 'No se ha podido actualizar tu ubicación: las distancias son desde la última conocida.';
+
 function toggleNear() {
   state.near = !state.near;
   $('#nearBtn').setAttribute('aria-pressed', String(state.near));
@@ -451,7 +454,8 @@ function toggleNear() {
   for (const id of ZONA_IDS) $(id).disabled = state.near || state.soloFavs;
   if (state.near) toggleZona(false);
   state.shown = PAGE;
-  if (state.near && !state.pos) locate();
+  // Se pide cada vez: desde la última vez la persona puede haberse movido. Mientras llega se usa la anterior.
+  if (state.near) locate();
   render();
 }
 
@@ -461,8 +465,12 @@ function locate() {
     return;
   }
   navigator.geolocation.getCurrentPosition(
-    (p) => { state.pos = { lat: p.coords.latitude, lon: p.coords.longitude }; render(); },
+    (p) => { state.pos = { lat: p.coords.latitude, lon: p.coords.longitude }; state.posAntigua = false; render(); },
     (err) => {
+      if (!state.near) return; // ya la ha desactivado: no hay nada que avisar
+      // Fallo pasajero con una ubicación anterior: se sigue usando, pero se dice
+      if (err.code !== 1 && state.pos) { state.posAntigua = true; render(); return; }
+      state.pos = null;
       state.near = false;
       $('#nearBtn').setAttribute('aria-pressed', 'false');
       $('#nearControls').hidden = true;
@@ -472,7 +480,7 @@ function locate() {
         ? 'Permiso de ubicación denegado. Actívalo en los ajustes del navegador para usar «Cerca de mí».'
         : 'No se ha podido obtener tu ubicación.';
     },
-    { enableHighAccuracy: false, timeout: 15000, maximumAge: 120000 },
+    { enableHighAccuracy: false, timeout: 15000, maximumAge: 0 },
   );
 }
 
@@ -509,6 +517,8 @@ async function openDetail(id) {
     avgCache = a;
     detail.hist = h;
   } catch {
+    // Si mientras tanto se ha abierto otra ficha, este fallo no debe borrar su histórico
+    if (detail.st !== g) return;
     detail.hist = {};
   }
   drawChart();
@@ -607,6 +617,8 @@ document.addEventListener('visibilitychange', () => {
   // Al volver a la app tras más de 5 minutos, pide de nuevo los precios en directo
   const d = source();
   if (document.visibilityState === 'visible' && d && Date.now() - d.at > 5 * 60 * 1000) refreshLive();
+  // Y con «Cerca de mí» activo, también la ubicación: al volver suele ser desde otro sitio
+  if (document.visibilityState === 'visible' && state.near) locate();
 });
 $('#source').addEventListener('click', () => refreshLive());
 

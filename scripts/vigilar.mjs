@@ -8,6 +8,8 @@
 //      Cloudflare parado, token de GitHub caducado, GitHub Pages sin desplegar...), se nota aquí.
 //   3. La última ejecución de "Actualizar precios" terminó bien.
 //   4. La API del Ministerio responde con datos válidos y permite llamadas desde el navegador (CORS).
+//      GitHub no llega al Ministerio desde fuera de España: ahí se pregunta por el puente de Cloudflare,
+//      que no trae el permiso CORS; en ese caso el detalle dice que no se ha podido comprobar.
 //
 // Sin dependencias: requiere Node 20+. Todo es inyectable para poder probarlo.
 
@@ -16,6 +18,7 @@ import { resolve } from 'node:path';
 import { appendFile } from 'node:fs/promises';
 
 import { API_CCAA, CCAA, PROVINCIAS, isValidResponse } from '../docs/transform.mjs';
+import { pedirConPuente, proxyDesdeEntorno } from './fuentes.mjs';
 
 export const SITE = 'https://cyrailjr11.github.io/Precios-Gasolineras/';
 export const REPO = 'CyrailJR11/Precios-Gasolineras';
@@ -99,14 +102,26 @@ export async function checkTarea({ fetchImpl, repo, token, now, maxAgeMin, retry
   return { ok: true, detail: `última ejecución correcta hace ${ageMin} min (lanzada por ${last.event})` };
 }
 
-export async function checkMinisterio({ fetchImpl, apiUrl, site, retry }) {
+export async function checkMinisterio({ fetchImpl, apiUrl, site, retry, proxy }) {
   const origin = new URL(site).origin;
-  const res = await get(fetchImpl, apiUrl, { timeoutMs: 60_000, ...retry, headers: { Accept: 'application/json', Origin: origin } });
-  if (res.status !== 200) return { ok: false, detail: `API del Ministerio: HTTP ${res.status}` };
+  const { res, via } = await pedirConPuente({
+    url: apiUrl,
+    ruta: `FiltroCCAA/${CCAA}`,
+    proxy,
+    // Con el puente detrás no hace falta insistir tanto
+    pedir: (url, headers) => get(fetchImpl, url, {
+      timeoutMs: 60_000, ...(proxy ? { tries: 2 } : {}), ...retry, headers: { Accept: 'application/json', Origin: origin, ...headers },
+    }),
+  });
+  const porPuente = via === 'cloudflare';
+  if (res.status !== 200) return { ok: false, detail: `API del Ministerio${porPuente ? ' (por el puente de Cloudflare)' : ''}: HTTP ${res.status}` };
   const allow = res.headers.get('access-control-allow-origin');
   let json;
   try { json = await res.json(); } catch { return { ok: false, detail: 'la API del Ministerio no devuelve JSON válido' }; }
   if (!isValidResponse(json)) return { ok: false, detail: 'la API del Ministerio responde sin gasolineras' };
+  if (porPuente) {
+    return { ok: true, detail: `${json.ListaEESSPrecio.length} gasolineras, por el puente de Cloudflare; el permiso para la web (CORS) no se puede comprobar desde GitHub` };
+  }
   if (allow !== '*' && allow !== origin) {
     return { ok: false, detail: `la API del Ministerio ya no permite llamadas desde la web (CORS: ${allow}); el modo en directo no funcionará` };
   }
@@ -131,8 +146,9 @@ export async function run({
   maxAgeMin = +(process.env.MAX_AGE_MIN || MAX_AGE_MIN),
   retry = {},
   checks = CHECKS,
+  proxy = proxyDesdeEntorno(),
 } = {}) {
-  const ctx = { fetchImpl, site, repo, token, apiUrl, now, maxAgeMin, retry };
+  const ctx = { fetchImpl, site, repo, token, apiUrl, now, maxAgeMin, retry, proxy };
   const results = [];
   for (const [name, fn] of checks) {
     try {

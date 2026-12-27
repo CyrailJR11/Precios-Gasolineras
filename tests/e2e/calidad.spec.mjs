@@ -123,6 +123,24 @@ test.describe('diseño adaptable', () => {
     expect((await page.locator('#q').boundingBox()).width).toBeGreaterThanOrEqual(56);
   });
 
+  for (const width of [320, 340, 375]) {
+    test(`a ${width}px «€/L» cabe en los recuadros del resumen, en la misma línea que el precio`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await mockData(page);
+      await page.goto('/');
+      await waitLiveSettled(page);
+      const cajas = await page.locator('#summary .stat .v').evaluateAll((vs) => vs.filter((v) => v.querySelector('.u')).map((v) => {
+        const c = v.getBoundingClientRect(), u = v.querySelector('.u').getBoundingClientRect(), t = v.parentElement.getBoundingClientRect();
+        return { sobra: Math.max(u.right - c.right, c.right - t.right), alto: c.height };
+      }));
+      expect(cajas).toHaveLength(2);
+      for (const c of cajas) {
+        expect(c.sobra, 'no se sale').toBeLessThanOrEqual(0.5);
+        expect(c.alto, 'una sola línea').toBeLessThan(36);
+      }
+    });
+  }
+
   for (const width of [320, 375, 414, 768, 1280]) {
     test(`sin scroll horizontal a ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 800 });

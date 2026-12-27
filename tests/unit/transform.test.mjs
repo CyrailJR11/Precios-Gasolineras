@@ -82,6 +82,12 @@ test('rótulo vacío pasa a "Sin rótulo"', () => {
   assert.equal(one({ 'Rótulo': '' }).n, 'Sin rótulo');
 });
 
+test('rótulos sin nombre de verdad ("-", "(Sin Rótulo)", "Sin asignar") pasan a "Sin rótulo"; los números se quedan', () => {
+  for (const r of ['-', ' -- ', '.', '(SIN RÓTULO)', 'SIN ROTULO', 'Sin asignar']) assert.equal(one({ 'Rótulo': r }).n, 'Sin rótulo', r);
+  assert.equal(one({ 'Rótulo': ' 38 ' }).n, '38');
+  assert.equal(one({ 'Rótulo': 'SIN PLOMO GIRONA' }).n, 'Sin Plomo Girona');
+});
+
 test('el municipio se mantiene tal cual para filtrar', () => {
   assert.equal(byId('1003').m, 'Sarrià de Ter');
 });

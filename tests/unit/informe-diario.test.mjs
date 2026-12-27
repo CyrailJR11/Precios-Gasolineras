@@ -100,3 +100,27 @@ test('main con PUBLICAR=0 no crea la issue; sin token falla', async () => {
   assert.equal(f.calls.filter((c) => c.method !== 'GET').length, 0);
   await assert.rejects(main({ fetchImpl: f, env: {}, vigilarImpl: async () => vigOk }), /GITHUB_TOKEN/);
 });
+
+test('la tarea programada que llega de madrugada lleva la fecha del día que acaba', async () => {
+  const informe = (iso, evento) => main({
+    fetchImpl: fakeGitHub(), now: new Date(iso), log: { log() {} }, vigilarImpl: async () => vigOk,
+    env: { GITHUB_TOKEN: 't', PUBLICAR: '0', GITHUB_EVENT_NAME: evento },
+  });
+  // 20:20, 23:30 y 01:20 en Girona: los tres son el informe del día 9
+  for (const iso of ['2026-12-09T19:20:00Z', '2026-12-09T22:30:00Z', '2026-12-10T00:20:00Z']) {
+    assert.match((await informe(iso, 'schedule')).titulo, /· 9 dic 2026 ·/, iso);
+  }
+  const tarde = await informe('2026-12-10T00:20:00Z', 'schedule');
+  assert.match(tarde.cuerpo, /resumen del 9 dic 2026 \(comprobado el 10 dic 2026 a las 0?1:20, hora de Girona\)/);
+  // Lanzado a mano, la fecha es la del momento
+  assert.match((await informe('2026-12-10T08:00:00Z', 'workflow_dispatch')).titulo, /· 10 dic 2026 ·/);
+});
+
+test('main pasa a la vigilancia el puente de los secretos', async () => {
+  let recibido;
+  await main({
+    fetchImpl: fakeGitHub(), now: NOW, log: { log() {} }, vigilarImpl: async (o) => { recibido = o.proxy; return vigOk; },
+    env: { GITHUB_TOKEN: 't', PUBLICAR: '0', MINISTERIO_PROXY_URL: 'https://p.example/', MINISTERIO_PROXY_TOKEN: 'x' },
+  });
+  assert.deepEqual(recibido, { url: 'https://p.example', token: 'x' });
+});

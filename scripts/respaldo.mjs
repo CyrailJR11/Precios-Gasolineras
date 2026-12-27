@@ -4,7 +4,7 @@
 // al Ministerio. Licencia CC BY 4.0: hay que citarles, con enlace y fecha de los datos.
 // https://preciosgasolina.es/datos/
 
-import { PROVINCIAS } from '../docs/transform.mjs';
+import { PROVINCIAS, nombreRotulo } from '../docs/transform.mjs';
 
 export const RESPALDO_URL = 'https://preciosgasolina.es/datos/gasolineras-hoy.csv';
 export const RESPALDO_WEB = 'https://preciosgasolina.es/datos/';
@@ -86,7 +86,7 @@ export function parseRespaldo(text, previas = new Map(), { minEstaciones = 500 }
     if (!lat || !Number.isFinite(lon) || lon === 0) lat = lon = null;
     estaciones.push({
       id: row.id_ministerio,
-      n: prev?.n || capitaliza(row.rotulo) || 'Sin rótulo',
+      n: nombreRotulo(prev?.n || capitaliza(row.rotulo)),
       d: prev?.d || capitaliza(row.direccion),
       m: prev?.m || row.municipio,
       l: prev?.l || row.municipio,
